@@ -271,7 +271,10 @@ describe('HDSegwitBech32Transaction txid binding', () => {
         const wallet = makeWallet();
 
         await assert.rejects(() => new HDSegwitBech32Transaction(null, tx.getId(), wallet).getInfo(), /witness does not match/);
-        await assert.rejects(() => new HDSegwitBech32Transaction(null, tx.getId(), wallet).createCPFPbumpFee(100), /witness does not match/);
+        await assert.rejects(
+          () => new HDSegwitBech32Transaction(null, tx.getId(), wallet).createCPFPbumpFee(100),
+          /witness does not match/,
+        );
         expect(wallet.createTransaction).not.toHaveBeenCalled();
       }
       assert.strictEqual(oneStripped.getId(), TXID);
@@ -295,7 +298,11 @@ describe('HDSegwitBech32Transaction txid binding', () => {
         KEY.publicKey,
       ]);
       signP2wpkhInputs(mixed, [PREV_VALUE]);
-      mockServer({ [mixed.getId()]: mixed.toHex(), [parents[0].getId()]: parents[0].toHex(), [legacyParent.getId()]: legacyParent.toHex() });
+      mockServer({
+        [mixed.getId()]: mixed.toHex(),
+        [parents[0].getId()]: parents[0].toHex(),
+        [legacyParent.getId()]: legacyParent.toHex(),
+      });
 
       const info = await new HDSegwitBech32Transaction(null, mixed.getId(), makeWallet()).getInfo();
       assert.strictEqual(info.sizeVerified, true);
