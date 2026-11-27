@@ -128,10 +128,20 @@ describe('multiGetTransactionByTxid raw hex txid binding', () => {
     assert.strictEqual((await BlueElectrum.multiGetTransactionByTxid([TXID], 10, false))[TXID], TXHEX);
   });
 
-  it('txhexMatchesTxid', () => {
-    assert.strictEqual(BlueElectrum.txhexMatchesTxid(TXHEX, TXID), true);
-    assert.strictEqual(BlueElectrum.txhexMatchesTxid(TAMPERED_HEX, TXID), false);
-    assert.strictEqual(BlueElectrum.txhexMatchesTxid('zz', TXID), false);
-    assert.strictEqual(BlueElectrum.txhexMatchesTxid({ hex: TXHEX }, TXID), false);
+  it('drops a server result that is not a decodable transaction hex and does not cache it', async () => {
+    for (const bad of ['zz', { hex: TXHEX }]) {
+      mockServerTxs[TXID] = bad;
+      const ret = await BlueElectrum.multiGetTransactionByTxid([TXID], 10, false);
+      assert.strictEqual(ret[TXID], undefined);
+      assert.strictEqual(mockCache[CACHE_KEY], undefined);
+    }
+  });
+
+  it('ignores a cached value that is not a transaction hex and fetches it again', async () => {
+    mockCache[CACHE_KEY] = JSON.stringify({ hex: TXHEX });
+    mockServerTxs[TXID] = TXHEX;
+    const ret = await BlueElectrum.multiGetTransactionByTxid([TXID], 10, false);
+    assert.strictEqual(ret[TXID], TXHEX);
+    assert.strictEqual(JSON.parse(mockCache[CACHE_KEY]), TXHEX);
   });
 });

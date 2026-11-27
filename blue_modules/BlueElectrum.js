@@ -1081,8 +1081,6 @@ function txhexMatchesTxid(txhex, txid) {
   }
 }
 
-module.exports.txhexMatchesTxid = txhexMatchesTxid;
-
 function txhexToElectrumTransaction(txhex) {
   const tx = bitcoin.Transaction.fromHex(txhex);
 
