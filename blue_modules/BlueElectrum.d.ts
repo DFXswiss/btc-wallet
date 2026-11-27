@@ -63,6 +63,7 @@ export function multiGetTransactionByTxid(
   batchsize: number = 45,
   verbose: true = true,
 ): Promise<Record<string, ElectrumTransaction>>;
+// raw hexes: a txid is left out when its transaction cannot be fetched or its hex does not hash to that txid
 export function multiGetTransactionByTxid(txIds: string[], batchsize: number, verbose: false): Promise<Record<string, string>>;
 
 export function forgetCachedTransactionHex(txid: string): Promise<void>;

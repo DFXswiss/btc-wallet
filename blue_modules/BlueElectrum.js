@@ -1068,7 +1068,7 @@ const semVerToInt = function (semver) {
 /**
  * Checks that a raw transaction hex decodes and hashes to the given txid.
  *
- * @param txhex {*}
+ * @param txhex {unknown}
  * @param txid {string}
  * @returns {boolean}
  */
