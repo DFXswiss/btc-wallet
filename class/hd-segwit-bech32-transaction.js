@@ -203,8 +203,15 @@ export class HDSegwitBech32Transaction {
     const sizeTx = this._txDecoded.clone();
     let sizeVerified = true;
     for (const [index, inp] of this._txDecoded.ins.entries()) {
-      if (inp.witness.length === 0) continue; // no witness: the size of this input is covered by the txid
-      const witnessValid = HDSegwitBech32Transaction._verifyWitness(this._txDecoded, index, prevOuts);
+      let witnessValid;
+      if (inp.witness.length === 0) {
+        // no witness: the size of this input is covered by the txid, unless the spent output can only be spent with a
+        // witness; then the witness was stripped from the hex, which the txid does not show either
+        if (!HDSegwitBech32Transaction._spendNeedsWitness(this._txDecoded, index, prevOuts[index])) continue;
+        witnessValid = false;
+      } else {
+        witnessValid = HDSegwitBech32Transaction._verifyWitness(this._txDecoded, index, prevOuts);
+      }
       if (witnessValid === false) {
         // a hex with a bad witness still matches its txid, so it may come from the cache: drop it and fetch once more
         if (!refetched && this._txid) {
@@ -269,6 +276,32 @@ export class HDSegwitBech32Transaction {
     }
 
     return { fee, feeRate, vsize, sizeVerified, targets, changeAmount, utxos, unconfirmedUtxos };
+  }
+
+  /**
+   * Whether an input can only be valid with a witness: it spends a witness program (e.g. P2WPKH, P2WSH, P2TR), or a
+   * P2SH output whose script sig is a single push of a witness program (nested segwit).
+   *
+   * @param tx {Transaction} transaction the input belongs to
+   * @param index {number} input index
+   * @param prevOut {{script: Buffer, value: number}} output the input spends
+   * @returns {boolean}
+   * @private
+   */
+  static _spendNeedsWitness(tx, index, prevOut) {
+    const isWitnessProgram = script =>
+      script.length >= 4 &&
+      script.length <= 42 &&
+      (script[0] === bitcoin.opcodes.OP_0 || (script[0] >= bitcoin.opcodes.OP_1 && script[0] <= bitcoin.opcodes.OP_16)) &&
+      script[1] === script.length - 2;
+    const script = prevOut.script;
+    if (isWitnessProgram(script)) return true;
+    if (script.length === 23 && script[0] === 0xa9 && script[1] === 0x14 && script[22] === 0x87) {
+      const chunks = bitcoin.script.decompile(tx.ins[index].script) || [];
+      const redeem = chunks.length === 1 && Buffer.isBuffer(chunks[0]) ? chunks[0] : null;
+      return !!redeem && isWitnessProgram(redeem) && bitcoin.crypto.hash160(redeem).equals(script.subarray(2, 22));
+    }
+    return false;
   }
 
   /**

@@ -243,6 +243,66 @@ describe('HDSegwitBech32Transaction txid binding', () => {
       expect(BlueElectrum.forgetCachedTransactionHex).toHaveBeenCalledWith(TXID);
     });
 
+    it('rejects a witness that was stripped from an input that needs one, without changing the txid', async () => {
+      const oneStripped = bitcoin.Transaction.fromHex(TXHEX);
+      oneStripped.ins[1].witness = [];
+      const allStripped = bitcoin.Transaction.fromHex(TXHEX);
+      for (const inp of allStripped.ins) inp.witness = [];
+
+      // nested P2WPKH: the script sig pushes the witness program, the witness is gone
+      const nested = bitcoin.payments.p2sh({ redeem: bitcoin.payments.p2wpkh({ pubkey: KEY.publicKey }) });
+      const nestedParent = makeParent(5);
+      nestedParent.outs[1].script = nested.output;
+      const nestedSpend = new bitcoin.Transaction();
+      nestedSpend.version = 2;
+      nestedSpend.addInput(nestedParent.getHash(), 1, 0);
+      nestedSpend.addOutput(bitcoin.address.toOutputScript(RECIPIENT), RECIPIENT_VALUE - 1000);
+      nestedSpend.ins[0].script = bitcoin.script.compile([nested.redeem.output]);
+
+      const cases = [
+        { tx: oneStripped, parentTxs: parents },
+        { tx: allStripped, parentTxs: parents },
+        { tx: nestedSpend, parentTxs: [nestedParent] },
+      ];
+      for (const { tx, parentTxs } of cases) {
+        const raw = { [tx.getId()]: tx.toHex() };
+        for (const parent of parentTxs) raw[parent.getId()] = parent.toHex();
+        mockServer(raw);
+        const wallet = makeWallet();
+
+        await assert.rejects(() => new HDSegwitBech32Transaction(null, tx.getId(), wallet).getInfo(), /witness does not match/);
+        await assert.rejects(() => new HDSegwitBech32Transaction(null, tx.getId(), wallet).createCPFPbumpFee(100), /witness does not match/);
+        expect(wallet.createTransaction).not.toHaveBeenCalled();
+      }
+      assert.strictEqual(oneStripped.getId(), TXID);
+      assert.strictEqual(allStripped.getId(), TXID);
+      // each attempt dropped the cached hex once and fetched again before giving up
+      expect(BlueElectrum.forgetCachedTransactionHex).toHaveBeenCalledTimes(6);
+    });
+
+    it('counts a legacy input without a witness as verified, because the txid covers its script sig', async () => {
+      const legacyParent = makeParent(6);
+      legacyParent.outs[1].script = bitcoin.payments.p2pkh({ pubkey: KEY.publicKey }).output;
+      const mixed = new bitcoin.Transaction();
+      mixed.version = 2;
+      mixed.addInput(parents[0].getHash(), 1, 0);
+      mixed.addInput(legacyParent.getHash(), 1, 0);
+      mixed.addOutput(bitcoin.address.toOutputScript(RECIPIENT), RECIPIENT_VALUE);
+      mixed.addOutput(bitcoin.address.toOutputScript(CHANGE), CHANGE_VALUE);
+      const legacyHash = mixed.hashForSignature(1, legacyParent.outs[1].script, bitcoin.Transaction.SIGHASH_ALL);
+      mixed.ins[1].script = bitcoin.script.compile([
+        bitcoin.script.signature.encode(KEY.sign(legacyHash), bitcoin.Transaction.SIGHASH_ALL),
+        KEY.publicKey,
+      ]);
+      signP2wpkhInputs(mixed, [PREV_VALUE]);
+      mockServer({ [mixed.getId()]: mixed.toHex(), [parents[0].getId()]: parents[0].toHex(), [legacyParent.getId()]: legacyParent.toHex() });
+
+      const info = await new HDSegwitBech32Transaction(null, mixed.getId(), makeWallet()).getInfo();
+      assert.strictEqual(info.sizeVerified, true);
+      assert.strictEqual(info.vsize, mixed.virtualSize());
+      expect(BlueElectrum.forgetCachedTransactionHex).not.toHaveBeenCalled();
+    });
+
     it('drops a cached hex whose witness fails and uses the hex fetched again', async () => {
       const padded = bitcoin.Transaction.fromHex(TXHEX);
       padded.ins[0].witness = [...padded.ins[0].witness, Buffer.alloc(4000, 1)];
