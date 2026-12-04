@@ -1,12 +1,12 @@
 name: Release
 
 # Single tag-driven store-release pipeline (mirrors RealUnitCH/app's release.yaml).
-# Started by hand on a vX.Y.Z tag (Actions -> Release -> Run workflow, "Use
-# workflow from" the tag, or `gh workflow run release.yml --ref vX.Y.Z`); a run
-# on a branch stops in the guard. A release takes far longer than 10 minutes
-# (macOS build + store uploads), and every run that a push starts must end
-# within 10 minutes, so pushing a tag (auto-tag.yml) no longer starts it.
-# Routes by PATCH:
+# Triggers on every vX.Y.Z tag push (auto-tag.yml, or a manual tag) and on a
+# manual run started on a tag; a manual run on a branch stops in the guard.
+# A release takes far longer than 10 minutes (macOS build + store uploads). It
+# is the named exception to the rule that every run started by a pull request
+# or by a push of a branch ends within 10 minutes: it publishes a build and is
+# not a check of a pull request. Routes by PATCH:
 #   PATCH == 0 (vX.Y.0) -> production-candidate (GitHub release, prerelease: false)
 #   PATCH >= 1 (vX.Y.Z) -> internal release (auto-tag output, prerelease: true)
 # Both lanes ship to the test tracks (TestFlight + Play internal); production
@@ -26,6 +26,8 @@ name: Release
 
 on:
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
   contents: write

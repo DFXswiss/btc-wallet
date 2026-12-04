@@ -50,16 +50,16 @@ All implemented in one PR ([#181](https://github.com/DFXswiss/btc-wallet/pull/18
 
 ### 2. Trigger model (two lanes)
 
-- **`auto-tag.yml`** — push to `develop` → next `vX.Y.Z` tag. Takes `MAJOR.MINOR` from `build.gradle` `releaseVersionName` (the DFX line) and bumps the **patch** from the highest existing tag on that line — **ignoring the inherited BlueWallet `v6.x` tags**. Pushed via **`TAG_DEPLOY_KEY`**.
+- **`auto-tag.yml`** — push to `develop` → next `vX.Y.Z` tag. Takes `MAJOR.MINOR` from `build.gradle` `releaseVersionName` (the DFX line) and bumps the **patch** from the highest existing tag on that line — **ignoring the inherited BlueWallet `v6.x` tags**. Pushed via **`TAG_DEPLOY_KEY`** so the tag actually triggers the release workflow (a `GITHUB_TOKEN` push would not).
 - Manual **`vX.Y.0`** tag (MAJOR/MINOR) = **production candidate**.
-- **`release.yml`** — started by hand on a `vX.Y.Z` tag (**Actions → Release → Run workflow**, "Use workflow from" the tag, or `gh workflow run release.yml --ref vX.Y.Z`); a run on a branch stops in the guard. A tag push no longer starts it: a release takes far longer than 10 minutes (macOS build + store uploads), and every workflow run that a push starts must end within 10 minutes.
+- **`release.yml`** — on `push: tags: v*` (or started by hand on a tag; a manual run on a branch stops in the guard). A release takes far longer than 10 minutes (macOS build + store uploads); it is the named exception to the rule that every workflow run started by a pull request or by a push of a branch ends within 10 minutes, because it publishes a build and is not a check of a pull request.
   - **guard** validates the strict `vX.Y.Z` shape and routes the lane: `PATCH==0` → production candidate (GitHub release, `prerelease: false`); `PATCH>=1` → internal release (`prerelease: true`).
   - both lanes ship to the **test tracks** (TestFlight + Play `internal`); production promotion stays a manual console action.
   - `concurrency: store-release`, `cancel-in-progress: false` — serialises store uploads so back-to-back tags can't race the same slot.
 
 ### Day-to-day: how to ship a version
 
-- **Patch** (the common case): just **merge to `develop`**. `auto-tag` creates the next tag (`v2.0.5 → v2.0.6 → …`); start `release.yml` on that tag to ship it. No edits.
+- **Patch** (the common case): just **merge to `develop`**. `auto-tag` creates the next tag (`v2.0.5 → v2.0.6 → …`) and `release.yml` ships it. No edits.
 - **Minor/major**: edit one line — `releaseVersionName` in `android/app/build.gradle` (e.g. `2.1.0`) — in a normal PR, **merge to `develop`**; the next auto-tag jumps to `v2.1.0`, then auto-increments from there. This stays manual on purpose (a merge shouldn't silently decide a release is "a 2.1").
 - **Production**: stays a **manual console action** — cut/route a `vX.Y.0` tag, then click **Submit/Promote** in App Store Connect / Play Console. Nothing auto-publishes to the public store.
 - **`master`/`main` is not part of the flow** — nothing runs on it; every release goes through `develop` + tags.
@@ -102,7 +102,7 @@ All implemented in one PR ([#181](https://github.com/DFXswiss/btc-wallet/pull/18
 
 | Secret                        | Platform | Purpose                                                    |
 | ----------------------------- | -------- | ---------------------------------------------------------- |
-| `TAG_DEPLOY_KEY`              | tagging  | SSH deploy key `auto-tag` pushes the tag with              |
+| `TAG_DEPLOY_KEY`              | tagging  | SSH deploy key so `auto-tag`'s push triggers `release.yml` |
 | `APP_STORE_CONNECT_KEY`       | iOS      | App Store Connect API key (`.p8` contents)                 |
 | `APP_STORE_CONNECT_KEY_ID`    | iOS      | ASC API key ID                                             |
 | `APP_STORE_CONNECT_ISSUER_ID` | iOS      | ASC API key issuer ID                                      |
@@ -155,7 +155,7 @@ No secret **values** live in this repo — only names. Provision them in repo/or
 - [ ] Stale BlueWallet metadata replaced with DFX listings; languages trimmed.
 - [ ] All required secrets documented and provisioned; one-time console prerequisites completed.
 - [x] Existing Android attestation/code-transparency preserved. _(unchanged)_
-- [ ] Green end-to-end dry run: push a test tag and start `release.yml` on it → binary on both test tracks + listing staged, no manual upload steps.
+- [ ] Green end-to-end dry run: push a test tag → binary on both test tracks + listing staged, no manual upload steps.
 
 ---
 
