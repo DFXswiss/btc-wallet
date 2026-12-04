@@ -7,18 +7,26 @@ name: Tests
 #   - e2e (Detox + Android emulator): runs in e2e-android.yml, started by hand
 #     only, because a run takes about an hour.
 #
-# Every run of a pull request must end within 10 minutes, waiting included.
-# The two jobs run in parallel; a new commit of the same pull request cancels
-# the older run, so a run never waits. No secrets, read-only token, and the
-# checkout keeps no credential, because the code of a pull request (also from
-# a fork) runs here.
-on: [pull_request]
+# Every run of a pull request or a push must end within 10 minutes, waiting
+# included. The two jobs run in parallel; a new commit of the same pull request
+# cancels the older run, and every push to develop has a group of its own, so
+# a run never waits. No secrets, read-only token, and the checkout keeps no
+# credential, because the code of a pull request (also from a fork) runs here.
+#
+# The push to develop gives the develop head its own lint and unit results:
+# the develop -> main release pull request is opened by auto-release-pr.yml
+# with GITHUB_TOKEN, which starts no pull_request workflow, so its required
+# checks come from this push run on the same commit.
+on:
+  pull_request:
+  push:
+    branches: [develop]
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.event.pull_request.number }}
+  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
