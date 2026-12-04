@@ -4,15 +4,40 @@ name: Tests
 # NOT gated here (intentionally):
 #   - integration tests: hit live Electrum servers (flaky) — the reason this
 #     workflow was disabled in 2023.
-#   - e2e (Detox + Android emulator): runs in e2e-android.yml.
-on: [pull_request]
+#   - e2e (Detox + Android emulator): runs in e2e-android.yml, started by hand
+#     only, because a run takes about an hour.
+#
+# Every run of a pull request or a push must end within 10 minutes, waiting
+# included. The two jobs run in parallel; a new commit of the same pull request
+# cancels the older run, and every push to develop has a group of its own, so
+# a run never waits. No secrets, read-only token, and the checkout keeps no
+# credential, because the code of a pull request (also from a fork) runs here.
+#
+# The push to develop gives the develop head its own lint and unit results:
+# the develop -> main release pull request is opened by auto-release-pr.yml
+# with GITHUB_TOKEN, which starts no pull_request workflow, so its required
+# checks come from this push run on the same commit.
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm
@@ -23,9 +48,12 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm
