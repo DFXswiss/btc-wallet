@@ -11,8 +11,9 @@ on:
   push:
     branches: [develop]
 
+# The tag is pushed over SSH with TAG_DEPLOY_KEY, not with GITHUB_TOKEN.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: auto-tag

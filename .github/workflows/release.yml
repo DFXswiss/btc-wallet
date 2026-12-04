@@ -29,8 +29,10 @@ on:
   push:
     tags: ['v*']
 
+# Read-only by default; only android-deploy (release assets, attestations)
+# and github-release (create / publish the release) write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: store-release
@@ -241,6 +243,8 @@ jobs:
     if: needs.guard.outputs.proceed == 'true' && needs.ios-deploy.result == 'success' && needs.android-deploy.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write # gh release create / edit
     steps:
       - name: Create / update release
         env:
