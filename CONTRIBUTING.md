@@ -17,4 +17,6 @@ In the commit where you up version you can have the commit message as
 Do *not* add new dependencies. Bonus points if you manage to actually remove a dependency.
 The Spark wallet is the exception: `@breeztech/breez-sdk-spark-react-native` is the wallet itself and stays. Its Node build `@breeztech/breez-sdk-spark` is a dev dependency for the funded end-to-end tests only, where it drives a second Spark wallet; it is never part of the app.
 
-End-to-end tests (Detox, Android) take about an hour and run only on pull requests that are not drafts. Add the `ci:full` label to run them on a draft, and the `e2e:funded` label to run the suites that move real sats; see `tests/e2e/README.md`.
+Every pull request runs the `Tests` workflow (`lint` and `unit`) on GitHub-hosted runners; a pull request that touches the handbook also runs `Handbook Build Check`. Every workflow run that a pull request or a push starts must end within 10 minutes, waiting included.
+
+End-to-end tests (Detox, Android) take about an hour, so they run only when started by hand: **Actions → Tests e2e Android → Run workflow** on the branch (check **funded** for the suites that move real sats); see `tests/e2e/README.md`.

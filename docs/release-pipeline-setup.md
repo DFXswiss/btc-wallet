@@ -2,7 +2,7 @@
 
 One-time provisioning for the tag-driven store-release pipeline (see
 `docs/release-pipeline.md` for how it works). Do these once on the **`DFXswiss/btc-wallet`**
-repo; afterwards every `vX.Y.Z` tag ships to TestFlight + Play internal automatically.
+repo; afterwards starting the `release` workflow on a `vX.Y.Z` tag ships it to TestFlight + Play internal.
 
 > No secret *values* belong in this file or the repo — this only says **where to get each key**.
 > Add every secret under: GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**
@@ -22,7 +22,7 @@ repo; afterwards every `vX.Y.Z` tag ships to TestFlight + Play internal automati
 ### Tagging
 | Secret | What it is | Where to get it |
 | --- | --- | --- |
-| `TAG_DEPLOY_KEY` | SSH **private** key with write access, so `auto-tag`'s tag push triggers `release.yml` (a `GITHUB_TOKEN` push wouldn't). | `ssh-keygen -t ed25519 -C "btc-wallet auto-tag" -f tag_deploy_key -N ""`. Add `tag_deploy_key.pub` under repo **Settings → Deploy keys → Add deploy key** with **Allow write access** ticked. Put the **private** file's contents in this secret. |
+| `TAG_DEPLOY_KEY` | SSH **private** key with write access, which `auto-tag` pushes the next tag with. | `ssh-keygen -t ed25519 -C "btc-wallet auto-tag" -f tag_deploy_key -N ""`. Add `tag_deploy_key.pub` under repo **Settings → Deploy keys → Add deploy key** with **Allow write access** ticked. Put the **private** file's contents in this secret. |
 
 ### iOS — App Store Connect API key
 Used by `upload_to_testflight`, `deliver`, and `match`.
@@ -100,7 +100,7 @@ capability"* — the same error class we hit signing on a device. Enabling them 
 
 ### 2. App Store Connect
 - Create the **API key** (see secrets above).
-- **Create the app's first App Store version manually** in App Store Connect. `deliver` cannot create the very first version via API — until it exists, the listing push is skipped (best-effort) but the TestFlight upload still works. After the first version exists, every tag syncs the listing automatically.
+- **Create the app's first App Store version manually** in App Store Connect. `deliver` cannot create the very first version via API — until it exists, the listing push is skipped (best-effort) but the TestFlight upload still works. After the first version exists, every release run syncs the listing.
 
 ### 3. Google Play Console
 - Ensure the `swiss.dfx.bitcoin` app exists.
@@ -119,5 +119,5 @@ Limits enforced: iOS name/subtitle 30, keywords 100, promo 170, description 4000
 ## First run / dry run
 1. Add all secrets; complete steps 1–4.
 2. Push a test tag (e.g. `v0.0.1`) or merge to `develop` (auto-tag creates the next tag).
-3. The `release` workflow runs: guard → preflight → iOS (TestFlight) + Android (Play internal) → GitHub release.
+3. Start the `release` workflow on that tag (**Actions → Release → Run workflow**, "Use workflow from" the tag, or `gh workflow run release.yml --ref <tag>`): guard → preflight → iOS (TestFlight) + Android (Play internal) → GitHub release. A tag push does not start it, because a release takes far longer than the 10 minutes a push-started run may take.
 4. Expect the **iOS signing step may need a small first-run tweak** (normal for CI iOS). Promotion to production stays a manual click in each console.

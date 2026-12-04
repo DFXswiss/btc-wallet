@@ -4,15 +4,32 @@ name: Tests
 # NOT gated here (intentionally):
 #   - integration tests: hit live Electrum servers (flaky) — the reason this
 #     workflow was disabled in 2023.
-#   - e2e (Detox + Android emulator): runs in e2e-android.yml.
+#   - e2e (Detox + Android emulator): runs in e2e-android.yml, started by hand
+#     only, because a run takes about an hour.
+#
+# Every run of a pull request must end within 10 minutes, waiting included.
+# The two jobs run in parallel; a new commit of the same pull request cancels
+# the older run, so a run never waits. No secrets, read-only token, and the
+# checkout keeps no credential, because the code of a pull request (also from
+# a fork) runs here.
 on: [pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm
@@ -23,9 +40,12 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm

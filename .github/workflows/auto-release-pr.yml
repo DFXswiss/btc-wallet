@@ -22,12 +22,17 @@ jobs:
   create-release-pr:
     name: Create Release PR
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # A run takes seconds. The 4 minute limit keeps a run that waits behind
+    # the previous one of the group (4 + 4 = 8 minutes) under the 10 minute rule.
+    timeout-minutes: 4
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The repository is public: `git fetch origin main` needs no token,
+          # and `gh` gets its own via GH_TOKEN.
+          persist-credentials: false
 
       - name: Fetch main branch
         run: git fetch origin main
