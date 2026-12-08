@@ -1,7 +1,10 @@
 name: Deploy (develop)
 
-# On every merge to develop: build a signed Android APK so the assemble path
-# stays green. iOS TestFlight and the versioned
+# Every night on develop (and by hand): build a signed Android APK so the
+# assemble path stays green. A signed release build takes longer than 10
+# minutes, and every run that a push starts must end within 10 minutes, so a
+# merge to develop no longer starts it; the nightly run checks the state of
+# develop instead. iOS TestFlight and the versioned
 # store releases are owned by the tag flow (auto-tag.yml -> release.yml); this
 # workflow intentionally does not build iOS to avoid a duplicate TestFlight upload.
 #
@@ -13,13 +16,14 @@ name: Deploy (develop)
 #   BREEZ_API_KEY (required: baked into the APK via a generated overlay .env).
 
 on:
-  push:
-    branches: [develop]
+  schedule:
+    # Scheduled runs use the default branch, develop.
+    - cron: '43 2 * * *'
   workflow_dispatch:
 
 concurrency:
   group: deploy-develop
-  cancel-in-progress: false # let each merge's APK build finish
+  cancel-in-progress: false # let each APK build finish
 
 permissions:
   contents: read
@@ -33,12 +37,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'

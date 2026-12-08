@@ -266,7 +266,10 @@ Bei Push auf `develop` (relevante Pfade) baut
 `.github/workflows/handbook-deploy.yaml` das Image
 `dfxswiss/dfx-taro-handbook:latest` (linux/arm64), pusht es, löst den
 serverseitigen Deploy-Hook aus und pollt anschliessend
-`https://handbook.taro.dfx.swiss/healthz`. Manuell: `workflow_dispatch`.
+`https://handbook.taro.dfx.swiss/healthz` (höchstens etwa 2 Minuten).
+Manuell: `workflow_dispatch`. Ein neuer Push bricht einen noch laufenden
+Deploy ab, statt hinter ihm zu warten: Jeder Lauf, den ein Push startet, muss
+inklusive Wartezeit unter 10 Minuten bleiben (Limit des Jobs: 9 Minuten).
 
 Solange DNS, Reverse-Proxy oder der Service `dfx-taro-handbook` auf dem
 Deploy-Host noch fehlen, kann der Job nach erfolgreichem Image-Push am SSH-
@@ -281,7 +284,8 @@ fehlt oder leer ist eines davon, bricht er sofort ab und nennt die fehlenden
 gibt es nicht: die Seite ist öffentlich.
 
 Der PR-Check (`.github/workflows/handbook-check.yaml`) läuft auf jedem
-nicht-Draft-PR: Image-Build ohne Push, byte-identischer Payload-Vergleich
+nicht-Draft-PR, der Handbuch-Pfade ändert, auf einem GitHub-gehosteten
+Runner mit einem Limit von 8 Minuten: Image-Build ohne Push, byte-identischer Payload-Vergleich
 Host gegen Image, Content-Gate über alle veröffentlichten PNGs (QR plus
 BIP39-OCR gegen Klartext-Seedphrasen), Container-Smoke (`/healthz` und `/`
 jeweils **200 unauthentifiziert**, `/50x.html` **404**) und eine Stichprobe aus

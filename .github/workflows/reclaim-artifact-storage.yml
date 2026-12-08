@@ -17,7 +17,10 @@ jobs:
   reclaim:
     name: Delete stored Actions artifacts
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A run that a push starts must end within 10 minutes. The scheduled and
+    # manual runs keep 30 minutes; the deletion is idempotent, so a cut-off
+    # push run leaves the rest to the next scheduled run.
+    timeout-minutes: ${{ github.event_name == 'push' && 9 || 30 }}
     steps:
       - name: Delete Actions artifacts older than 24 hours
         env:
