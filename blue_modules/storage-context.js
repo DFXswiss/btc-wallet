@@ -11,7 +11,7 @@ const BlueApp = require('../BlueApp');
 const BlueElectrum = require('./BlueElectrum');
 const currency = require('../blue_modules/currency');
 const A = require('../blue_modules/analytics');
-const { rollbackWalletIfSaveFailed } = require('./storage-context-helpers');
+const { rollbackWalletIfSaveFailed, snapshotWalletRefreshState } = require('./storage-context-helpers');
 
 const _lastTimeTriedToRefetchWallet = {}; // hashmap of timestamps we _started_ refetching some wallet
 
@@ -182,9 +182,12 @@ export const BlueStorageProvider = ({ children }) => {
     // Each wallet is refreshed on its own: one failing wallet (e.g. an unreachable LNDhub
     // server) must not keep the others from being saved and shown. The refresh counts as
     // successful, and is saved and stamped in lastSuccessfulBalanceRefresh, when at least one
-    // wallet refreshed: that stamp only tells revalidateBalancesInterval the loop is alive, and
-    // restarting the loop cannot repair a wallet whose server is gone. When every wallet fails,
-    // nothing is saved or stamped, as before.
+    // wallet refreshed. The stamp has two readers: revalidateBalancesInterval restarts the loop
+    // when it is older than 40 s (restarting cannot repair a wallet whose server is gone), and
+    // the Electrum settings show it as "Last Connection". When every wallet fails, nothing is
+    // saved or stamped, as before. A wallet that fails is put back to its state before this
+    // refresh, so the save never persists it half-updated (e.g. new balances with the
+    // transaction caches that fetchBalance dropped but fetchTransactions did not refill).
     let anySucceeded = false;
     try {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.ALL);
@@ -194,13 +197,19 @@ export const BlueStorageProvider = ({ children }) => {
 
       const results = await Promise.allSettled(
         BlueApp.wallets.map(async wallet => {
-          await wallet.fetchBalance();
-          await wallet.fetchTransactions();
-          if (wallet.fetchPendingTransactions) {
-            await wallet.fetchPendingTransactions();
-          }
-          if (wallet.fetchUserInvoices) {
-            await wallet.fetchUserInvoices();
+          const restore = snapshotWalletRefreshState(wallet);
+          try {
+            await wallet.fetchBalance();
+            await wallet.fetchTransactions();
+            if (wallet.fetchPendingTransactions) {
+              await wallet.fetchPendingTransactions();
+            }
+            if (wallet.fetchUserInvoices) {
+              await wallet.fetchUserInvoices();
+            }
+          } catch (err) {
+            restore();
+            throw err;
           }
         }),
       );

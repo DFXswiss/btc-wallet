@@ -3,7 +3,7 @@ const { Alert, Text } = require('react-native');
 const { act, render, waitFor } = require('@testing-library/react-native');
 const AsyncStorage = require('@react-native-async-storage/async-storage');
 const haptic = require('react-native-haptic-feedback');
-const { rollbackWalletIfSaveFailed } = require('../../blue_modules/storage-context-helpers');
+const { rollbackWalletIfSaveFailed, snapshotWalletRefreshState } = require('../../blue_modules/storage-context-helpers');
 
 // storage-context.js requires BlueApp and calls getWallets / isHandoffEnabled / …
 // on mount. Under Jest those methods are not functions on the required module
@@ -246,6 +246,28 @@ describe('rollbackWalletIfSaveFailed', () => {
   it('does not claim the wallet was not added when the rollback save throws', async () => {
     const persist = jest.fn().mockRejectedValue(new Error('disk full'));
     await expect(rollbackWalletIfSaveFailed(false, jest.fn(), persist)).rejects.toThrow(/^Failed to save wallet to storage\.$/);
+  });
+});
+
+describe('snapshotWalletRefreshState', () => {
+  it('restores the refresh state of a watch-only wallet inside its _hdWalletInstance and leaves other fields alone', () => {
+    const instance = { _txs_by_internal_index: { 1: [{ txid: 'a' }] }, next_free_change_address_index: 2 };
+    const wallet = { label: 'w', _hdWalletInstance: instance, transactions_raw: [{ id: 1 }] };
+    const restore = snapshotWalletRefreshState(wallet);
+
+    instance._txs_by_internal_index[1].push({ txid: 'b' });
+    instance.next_free_change_address_index = 3;
+    wallet.transactions_raw = [];
+    wallet._lastTxFetch = 123;
+    wallet.label = 'renamed';
+    restore();
+
+    expect(wallet._hdWalletInstance).toBe(instance);
+    expect(instance._txs_by_internal_index).toEqual({ 1: [{ txid: 'a' }] });
+    expect(instance.next_free_change_address_index).toBe(2);
+    expect(wallet.transactions_raw).toEqual([{ id: 1 }]);
+    expect(wallet).not.toHaveProperty('_lastTxFetch');
+    expect(wallet.label).toBe('renamed');
   });
 });
 
@@ -682,6 +704,38 @@ describe('BlueStorageProvider', () => {
     expect(console.warn).toHaveBeenCalledTimes(1);
     expect(console.warn).toHaveBeenCalledWith('refreshAllWalletTransactions: wallet index 1 failed, retrying on next interval', failure);
     expect(latestCtx.walletTransactionUpdateStatus).toBe(WalletTransactionsStatus.NONE);
+  });
+
+  it('puts a rejected wallet back to its state before the refresh when the other wallets are saved', async () => {
+    const cachedTx = { txid: 'cached', confirmations: 10 };
+    const hd = makeWallet({
+      _balances_by_external_index: { 0: { c: 1000, u: 0 } },
+      _txs_by_external_index: { 0: [cachedTx] },
+    });
+    // What AbstractHDElectrumWallet._fetchBalance does when an address balance changed.
+    hd.fetchBalance = jest.fn(async () => {
+      delete hd._txs_by_external_index[0];
+      hd._balances_by_external_index[0] = { c: 2000, u: 0 };
+    });
+    hd.fetchTransactions = jest.fn().mockRejectedValue(new Error('electrum timeout'));
+    const other = makeWallet();
+    BlueApp.wallets = [hd, other];
+    await renderProvider();
+    let atSave;
+    BlueApp.saveToDisk.mockReset().mockImplementation(async () => {
+      atSave = { txs: hd._txs_by_external_index, balances: hd._balances_by_external_index };
+      return true;
+    });
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+
+    expect(hd.fetchBalance).toHaveBeenCalledTimes(1);
+    expect(other.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(BlueApp.saveToDisk).toHaveBeenCalledTimes(1);
+    expect(atSave.txs).toEqual({ 0: [cachedTx] });
+    expect(atSave.balances).toEqual({ 0: { c: 1000, u: 0 } });
   });
 
   it('saves, shows and stamps the refresh when every wallet succeeds', async () => {
