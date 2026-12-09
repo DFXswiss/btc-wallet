@@ -198,6 +198,18 @@ function servedLightningAddress(address: string | undefined): string | undefined
   return address && isOnConfiguredLnurlDomain(address) ? address : undefined;
 }
 
+/**
+ * After BREEZ_LNURL_DOMAIN changed, the stored address can still name the old domain, which does not serve it:
+ * clears it and keeps its name for the wallet's next registration. True when it cleared one.
+ */
+function dropOffDomainLightningAddress(wallet: SparkWallet, movedNames: Map<string, string>): boolean {
+  if (!wallet.lnAddress || servedLightningAddress(wallet.lnAddress)) return false;
+  const oldName = lightningAddressName(wallet.lnAddress);
+  if (oldName && wallet.identityPubkey) movedNames.set(wallet.identityPubkey, oldName);
+  writeLightningAddress(wallet, undefined);
+  return true;
+}
+
 export function SparkContextProvider(props: PropsWithChildren): React.JSX.Element {
   const { wallets, walletsInitialized, addAndSaveWallet, saveToDisk, deleteWallet } = useContext(BlueStorageContext);
   const [isConnected, setIsConnected] = useState(false);
@@ -225,7 +237,12 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
   const refreshSparkWallet = useCallback(
     async (wallet?: SparkWallet) => {
       const target = wallet || sparkWalletRef.current;
-      if (!target || !isSparkSdkConnected()) return;
+      if (!target) return;
+      // Before any call that can fail, so an off-domain address is not shown while offline or after a failed fetch.
+      if (dropOffDomainLightningAddress(target, movedLnAddressNamesRef.current)) {
+        await saveToDisk().catch((e: unknown) => console.warn('SparkContext: saving the cleared Lightning address failed', errorClass(e)));
+      }
+      if (!isSparkSdkConnected()) return;
       try {
         await target.fetchBalance();
         await target.fetchTransactions();
@@ -236,15 +253,10 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
         }
         const lnInfo = await lease.requireSdk().getLightningAddress();
         lease.assertLive();
-        // After BREEZ_LNURL_DOMAIN changed, the stored address and the SDK cache can still name the old domain,
-        // which does not serve it: stop showing it and register again on the configured domain, under the old name first.
+        // The SDK cache can still name the old domain as well: it counts as none, and the wallet registers again
+        // on the configured domain, under the old name first.
         const sdkAddress = servedLightningAddress(lnInfo?.lightningAddress);
         const movedNames = movedLnAddressNamesRef.current;
-        if (target.lnAddress && !servedLightningAddress(target.lnAddress)) {
-          const oldName = lightningAddressName(target.lnAddress);
-          if (oldName && target.identityPubkey) movedNames.set(target.identityPubkey, oldName);
-          writeLightningAddress(target, undefined);
-        }
         if (sdkAddress) {
           if (target.identityPubkey) movedNames.delete(target.identityPubkey);
           writeLightningAddress(target, sdkAddress);
@@ -374,6 +386,11 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
       setIsConnected(false);
       disconnectSparkSdk().catch(() => {});
       return;
+    }
+
+    // A stored address of another LNURL domain is dropped when the wallet is loaded, before the connect can fail.
+    if (dropOffDomainLightningAddress(spark, movedLnAddressNamesRef.current)) {
+      saveToDisk().catch((e: unknown) => console.warn('SparkContext: saving the cleared Lightning address failed', errorClass(e)));
     }
 
     let cancelled = false;

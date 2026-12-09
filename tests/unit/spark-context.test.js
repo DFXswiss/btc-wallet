@@ -2368,6 +2368,43 @@ describe('SparkContextProvider after a change of the LNURL domain', () => {
     });
   });
 
+  it('drops a stored address of the old domain when the wallet loads, even when the connect fails', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockConnect.mockRejectedValue(new Error('offline'));
+    const existing = storedWallet('offline-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, undefined);
+    expect(saveToDisk).toHaveBeenCalled();
+    alert.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('drops a stored address of the old domain in a refresh whose first fetch fails, and registers under its name later', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    const existing = storedWallet('fetch-pk', undefined);
+    existing.fetchBalance = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+    renderWith([hdWallet, existing]);
+    await waitFor(() => expect(existing.fetchBalance).toHaveBeenCalledTimes(1));
+    saveToDisk.mockClear();
+
+    // The address arrives after load (e.g. an older stored record), then the next refresh fails early.
+    existing.lnAddress = OLD_ADDRESS;
+    existing.fetchBalance.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await mockConnect.lastOnEvent({ tag: SdkEvent_Tags.PaymentSucceeded });
+    });
+    assert.strictEqual(existing.lnAddress, undefined);
+    expect(saveToDisk).toHaveBeenCalledTimes(1);
+
+    await emitSynced();
+    await waitFor(() => assert.strictEqual(existing.lnAddress, `${OLD_NAME}@new.example`));
+    warn.mockRestore();
+  });
+
   it('does not take an address the SDK still caches from the old domain', async () => {
     // Startup recovery could not reach the new domain, so the SDK cache still holds the old address.
     mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
