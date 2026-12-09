@@ -650,6 +650,87 @@ describe('BlueStorageProvider', () => {
     expect(latestCtx.walletTransactionUpdateStatus).toBe(WalletTransactionsStatus.NONE);
   });
 
+  it('saves and shows the other wallets and stamps the refresh when one wallet rejects', async () => {
+    const onchainA = makeWallet();
+    const failure = new Error('lndhub unreachable');
+    const lndhub = makeWallet({
+      fetchTransactions: jest.fn().mockRejectedValue(failure),
+      fetchUserInvoices: jest.fn().mockResolvedValue(undefined),
+    });
+    const onchainB = makeWallet({ fetchPendingTransactions: jest.fn().mockResolvedValue(undefined) });
+    BlueApp.wallets = [onchainA, lndhub, onchainB];
+    await renderProvider();
+    BlueApp.saveToDisk.mockClear();
+    const before = latestCtx.lastSuccessfulBalanceRefresh;
+    jest.spyOn(Date, 'now').mockReturnValue(before + 60 * 1000);
+    // A new array the context has not seen yet: it only reaches the context through saveToDisk.
+    const extra = makeWallet();
+    BlueApp.wallets = [...BlueApp.wallets, extra];
+    expect(latestCtx.wallets).not.toContain(extra);
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+
+    expect(onchainA.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(onchainB.fetchPendingTransactions).toHaveBeenCalledTimes(1);
+    expect(extra.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(lndhub.fetchUserInvoices).not.toHaveBeenCalled();
+    expect(BlueApp.saveToDisk).toHaveBeenCalledTimes(1);
+    expect(latestCtx.wallets).toEqual([onchainA, lndhub, onchainB, extra]);
+    expect(latestCtx.lastSuccessfulBalanceRefresh).toBe(before + 60 * 1000);
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith('refreshAllWalletTransactions: wallet index 1 failed, retrying on next interval', failure);
+    expect(latestCtx.walletTransactionUpdateStatus).toBe(WalletTransactionsStatus.NONE);
+  });
+
+  it('saves, shows and stamps the refresh when every wallet succeeds', async () => {
+    const a = makeWallet();
+    const b = makeWallet({ fetchUserInvoices: jest.fn().mockResolvedValue(undefined) });
+    BlueApp.wallets = [a, b];
+    await renderProvider();
+    BlueApp.saveToDisk.mockClear();
+    const before = latestCtx.lastSuccessfulBalanceRefresh;
+    jest.spyOn(Date, 'now').mockReturnValue(before + 60 * 1000);
+    // A new array the context has not seen yet: it only reaches the context through saveToDisk.
+    const extra = makeWallet();
+    BlueApp.wallets = [...BlueApp.wallets, extra];
+    expect(latestCtx.wallets).not.toContain(extra);
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+
+    expect(BlueApp.saveToDisk).toHaveBeenCalledTimes(1);
+    expect(latestCtx.wallets).toEqual([a, b, extra]);
+    expect(latestCtx.lastSuccessfulBalanceRefresh).toBe(before + 60 * 1000);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('skips saveToDisk, keeps the last refresh stamp and logs each wallet when every wallet rejects', async () => {
+    const failA = new Error('a down');
+    const failB = new Error('b down');
+    const a = makeWallet({ fetchBalance: jest.fn().mockRejectedValue(failA) });
+    const b = makeWallet({ fetchTransactions: jest.fn().mockRejectedValue(failB) });
+    BlueApp.wallets = [a, b];
+    await renderProvider();
+    BlueApp.saveToDisk.mockClear();
+    const before = latestCtx.lastSuccessfulBalanceRefresh;
+    jest.spyOn(Date, 'now').mockReturnValue(before + 60 * 1000);
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+
+    expect(a.fetchTransactions).not.toHaveBeenCalled();
+    expect(b.fetchBalance).toHaveBeenCalledTimes(1);
+    expect(BlueApp.saveToDisk).not.toHaveBeenCalled();
+    expect(latestCtx.lastSuccessfulBalanceRefresh).toBe(before);
+    expect(console.warn).toHaveBeenCalledWith('refreshAllWalletTransactions: wallet index 0 failed, retrying on next interval', failA);
+    expect(console.warn).toHaveBeenCalledWith('refreshAllWalletTransactions: wallet index 1 failed, retrying on next interval', failB);
+    expect(latestCtx.walletTransactionUpdateStatus).toBe(WalletTransactionsStatus.NONE);
+  });
+
   it('fetches a single wallet, then persists, via fetchAndSaveWalletTransactions', async () => {
     const wallet = makeWallet();
     await renderProvider();

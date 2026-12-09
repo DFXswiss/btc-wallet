@@ -992,6 +992,51 @@ describe('AppStorage.deleteWallet, fetchers, getters and sleep', () => {
     expect(withExtras.fetchUserInvoices).toHaveBeenCalledTimes(2);
   });
 
+  it('fetchWalletTransactions without index logs a failing wallet and still fetches the wallets after it', async () => {
+    const storage = new AppStorage();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const failure = new Error('lndhub unreachable');
+    const first = stubWallet('a', { id: 'a' });
+    const broken = stubWallet('ln', {
+      id: 'ln',
+      fetchTransactions: jest.fn().mockRejectedValue(failure),
+      fetchUserInvoices: jest.fn().mockResolvedValue(undefined),
+    });
+    const last = stubWallet('c', { id: 'c', fetchPendingTransactions: jest.fn().mockResolvedValue(undefined) });
+    storage.wallets = [first, broken, last];
+
+    await expect(storage.fetchWalletTransactions()).resolves.toBeUndefined();
+
+    expect(first.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(broken.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(broken.fetchUserInvoices).not.toHaveBeenCalled();
+    expect(last.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(last.fetchPendingTransactions).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('fetchWalletTransactions: wallet index 1 failed', failure);
+  });
+
+  it('fetchWalletTransactions without index resolves when every wallet fails and logs each one', async () => {
+    const storage = new AppStorage();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const a = stubWallet('a', { id: 'a', fetchTransactions: jest.fn().mockRejectedValue(new Error('a down')) });
+    const b = stubWallet('b', { id: 'b', fetchTransactions: jest.fn().mockRejectedValue(new Error('b down')) });
+    storage.wallets = [a, b];
+
+    await expect(storage.fetchWalletTransactions()).resolves.toBeUndefined();
+
+    expect(a.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(b.fetchTransactions).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetchWalletTransactions with an index still rejects when that wallet fails', async () => {
+    const storage = new AppStorage();
+    const failure = new Error('down');
+    storage.wallets = [stubWallet('a', { id: 'a', fetchTransactions: jest.fn().mockRejectedValue(failure) })];
+    await expect(storage.fetchWalletTransactions(0)).rejects.toBe(failure);
+  });
+
   it('fetchSenderPaymentCodes fetches only BIP47-enabled wallets, returns early otherwise, and logs failures', async () => {
     const storage = new AppStorage();
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});

@@ -179,14 +179,20 @@ export const BlueStorageProvider = ({ children }) => {
   const refreshAllWalletTransactions = async () => {
     if (!BlueApp.wallets.length) return;
 
-    let noErr = true;
+    // Each wallet is refreshed on its own: one failing wallet (e.g. an unreachable LNDhub
+    // server) must not keep the others from being saved and shown. The refresh counts as
+    // successful, and is saved and stamped in lastSuccessfulBalanceRefresh, when at least one
+    // wallet refreshed: that stamp only tells revalidateBalancesInterval the loop is alive, and
+    // restarting the loop cannot repair a wallet whose server is gone. When every wallet fails,
+    // nothing is saved or stamped, as before.
+    let anySucceeded = false;
     try {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.ALL);
 
       await BlueElectrum.waitTillConnected();
       await fetchSenderPaymentCodes();
 
-      await Promise.all(
+      const results = await Promise.allSettled(
         BlueApp.wallets.map(async wallet => {
           await wallet.fetchBalance();
           await wallet.fetchTransactions();
@@ -198,14 +204,20 @@ export const BlueStorageProvider = ({ children }) => {
           }
         }),
       );
-      setLastSuccessfulBalanceRefresh(Date.now());
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          console.warn(`refreshAllWalletTransactions: wallet index ${index} failed, retrying on next interval`, result.reason);
+        }
+      });
+      anySucceeded = results.some(result => result.status === 'fulfilled');
+      if (anySucceeded) setLastSuccessfulBalanceRefresh(Date.now());
     } catch (err) {
-      noErr = false;
+      anySucceeded = false;
       console.warn('refreshAllWalletTransactions: failed, retrying on next interval', err);
     } finally {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.NONE);
     }
-    if (noErr) await saveToDisk(); // caching
+    if (anySucceeded) await saveToDisk(); // caching
   };
 
   const fetchAndSaveWalletTransactions = async walletID => {
