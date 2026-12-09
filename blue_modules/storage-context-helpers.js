@@ -69,25 +69,78 @@ const refillCaches = (target, captured) => {
 // A refilled index must be refetched even when the chain balance later equals the old balance
 // again, which fetchBalance alone would not notice. The refilled indexes are therefore marked on
 // the wallet (a plain field, so the mark is saved and loaded with it) and dropped again at the
-// start of the next refresh, until a refresh of that wallet succeeds.
+// start of the next refresh. An index leaves the mark only when a refresh that dropped it
+// itself succeeded, i.e. refetched it; refreshes of the same wallet may overlap.
 const MARK_OWN = '_refetchTxIndexes';
 const MARK_HD = '_refetchHdTxIndexes';
 
+// Drops the marked entries that are present and returns those indexes per cache.
 const dropMarked = (target, marks) => {
-  if (!isObject(target) || !isObject(marks)) return;
+  const dropped = {};
+  if (!isObject(target) || !isObject(marks)) return dropped;
   for (const txsKey of Object.keys(marks)) {
     const txs = target[txsKey];
     if (!isObject(txs) || Array.isArray(txs) || !Array.isArray(marks[txsKey])) continue;
-    for (const index of marks[txsKey]) delete txs[index];
+    for (const index of marks[txsKey]) {
+      if (!Object.prototype.hasOwnProperty.call(txs, index)) continue;
+      delete txs[index];
+      (dropped[txsKey] = dropped[txsKey] || []).push(index);
+    }
   }
+  return dropped;
 };
 
-const setMark = (wallet, key, refilled) => {
-  if (Object.keys(refilled).length > 0) {
-    wallet[key] = refilled;
+const writeMark = (wallet, key, mark) => {
+  const kept = {};
+  for (const txsKey of Object.keys(mark)) if (mark[txsKey].length > 0) kept[txsKey] = mark[txsKey];
+  if (Object.keys(kept).length > 0) {
+    wallet[key] = kept;
   } else {
     delete wallet[key];
   }
+};
+
+// Adds indexes to the mark; never removes any.
+const addToMark = (wallet, key, indexes) => {
+  const mark = isObject(wallet[key]) ? { ...wallet[key] } : {};
+  for (const txsKey of Object.keys(indexes)) {
+    const current = Array.isArray(mark[txsKey]) ? mark[txsKey] : [];
+    mark[txsKey] = [...current, ...indexes[txsKey].filter(index => !current.includes(index))];
+  }
+  writeMark(wallet, key, mark);
+};
+
+// Of the indexes this call dropped, those whose entry was really refetched. fetchTransactions
+// replaces every transaction of a requested address with a new object, while a refill by an
+// overlapping refresh puts the captured objects back; an entry that still holds one of the
+// captured objects was not refetched.
+const refetchedIndexes = (target, captured, dropped) => {
+  const refetched = {};
+  if (!isObject(target) || !captured) return refetched;
+  for (const { txsKey, entries } of captured) {
+    if (!Array.isArray(dropped[txsKey])) continue;
+    const txs = target[txsKey];
+    if (!isObject(txs) || Array.isArray(txs)) continue;
+    for (const index of dropped[txsKey]) {
+      const current = txs[index];
+      if (!Array.isArray(current)) continue;
+      const entry = entries.find(e => e.index === index);
+      if (entry && current.some(tx => entry.txs.includes(tx))) continue;
+      (refetched[txsKey] = refetched[txsKey] || []).push(index);
+    }
+  }
+  return refetched;
+};
+
+// Removes only the given indexes from the mark.
+const removeFromMark = (wallet, key, indexes) => {
+  if (!isObject(wallet[key])) return;
+  const mark = { ...wallet[key] };
+  for (const txsKey of Object.keys(indexes)) {
+    if (!Array.isArray(mark[txsKey])) continue;
+    mark[txsKey] = mark[txsKey].filter(index => !indexes[txsKey].includes(index));
+  }
+  writeMark(wallet, key, mark);
 };
 
 /**
@@ -97,25 +150,27 @@ const setMark = (wallet, key, refilled) => {
  * _hdWalletInstance, which is covered as well.
  *
  * restore(): call when the refresh failed. Puts back the cache entries that are missing or
- * empty, each with the balance entry it was cached with, and marks them for refetching. It never
- * replaces a non-empty entry or any other field, so a refresh or a writer that ran in between is
- * kept.
- * done(): call when the refresh succeeded. Clears the marks.
+ * empty, each with the balance entry it was cached with, and adds them to the mark. It never
+ * replaces a non-empty entry or any other field, and never removes an index from the mark.
+ * done(): call when the refresh succeeded. Removes from the mark only the indexes this call
+ * dropped and whose entry was refetched since; an overlapping refresh may have refilled one.
  */
 export const snapshotWalletRefreshState = wallet => {
   const own = captureCaches(wallet);
   const hdInstance = isObject(wallet._hdWalletInstance) ? wallet._hdWalletInstance : null;
   const nested = captureCaches(hdInstance);
-  dropMarked(wallet, wallet[MARK_OWN]);
-  if (hdInstance) dropMarked(hdInstance, wallet[MARK_HD]);
+  const droppedOwn = dropMarked(wallet, wallet[MARK_OWN]);
+  const droppedHd = hdInstance ? dropMarked(hdInstance, wallet[MARK_HD]) : {};
   return {
     restore: () => {
-      setMark(wallet, MARK_OWN, refillCaches(wallet, own));
-      if (hdInstance && wallet._hdWalletInstance === hdInstance) setMark(wallet, MARK_HD, refillCaches(hdInstance, nested));
+      addToMark(wallet, MARK_OWN, refillCaches(wallet, own));
+      if (hdInstance && wallet._hdWalletInstance === hdInstance) addToMark(wallet, MARK_HD, refillCaches(hdInstance, nested));
     },
     done: () => {
-      delete wallet[MARK_OWN];
-      delete wallet[MARK_HD];
+      removeFromMark(wallet, MARK_OWN, refetchedIndexes(wallet, own, droppedOwn));
+      if (hdInstance && wallet._hdWalletInstance === hdInstance) {
+        removeFromMark(wallet, MARK_HD, refetchedIndexes(hdInstance, nested, droppedHd));
+      }
     },
   };
 };

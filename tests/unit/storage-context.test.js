@@ -267,6 +267,59 @@ describe('snapshotWalletRefreshState', () => {
     expect(instance._balances_by_internal_index).toEqual({ 1: { c: 5, u: 0 } });
   });
 
+  it('keeps the refetch mark when an overlapping refresh succeeds without refetching the marked index', () => {
+    const oldTx = { txid: 'old', confirmations: 10 };
+    const wallet = {
+      _txs_by_external_index: { 0: [oldTx] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 1, u: 0 } },
+      _refetchTxIndexes: { _txs_by_external_index: ['0'] },
+    };
+
+    // 1. chain A starts and drops the marked index
+    const chainA = snapshotWalletRefreshState(wallet);
+    expect(wallet._txs_by_external_index).toEqual({});
+    // chain B (e.g. fetchAndSaveWalletTransactions) starts while A runs
+    const chainB = snapshotWalletRefreshState(wallet);
+    // 2. chain A fails and refills the old transactions
+    chainA.restore();
+    expect(wallet._txs_by_external_index[0]).toEqual([oldTx]);
+    // 3. chain B's fetchTransactions sees a confirmed-only list and does not request the address
+    // 4. chain B succeeds
+    chainB.done();
+    expect(wallet._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
+
+    // a chain whose restore refilled nothing never removes the mark
+    snapshotWalletRefreshState(wallet).restore();
+    expect(wallet._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
+
+    // the next refresh drops the index again, refetches it and only then clears the mark
+    const chainC = snapshotWalletRefreshState(wallet);
+    expect(wallet._txs_by_external_index[0]).toBeUndefined();
+    wallet._txs_by_external_index[0] = [{ ...oldTx }];
+    chainC.done();
+    expect(wallet).not.toHaveProperty('_refetchTxIndexes');
+  });
+
+  it('keeps the refetch mark when an earlier chain refills the index after this chain dropped it', () => {
+    const oldTx = { txid: 'old', confirmations: 10 };
+    const wallet = {
+      _txs_by_external_index: { 0: [oldTx] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 1, u: 0 } },
+    };
+    // chain A starts before the index is marked
+    const chainA = snapshotWalletRefreshState(wallet);
+    // another failed chain left the index marked
+    wallet._refetchTxIndexes = { _txs_by_external_index: ['0'] };
+    // chain B drops it, then chain A fails and refills it before B's fetchTransactions
+    const chainB = snapshotWalletRefreshState(wallet);
+    expect(wallet._txs_by_external_index[0]).toBeUndefined();
+    chainA.restore();
+    chainB.done();
+    expect(wallet._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
+  });
+
   it('never replaces what another writer put in after the snapshot', () => {
     const newTx = { txid: 'new' };
     const wallet = {
@@ -775,7 +828,8 @@ describe('BlueStorageProvider', () => {
       const current = hd._txs_by_external_index[0] || [];
       if (current.length === 0) {
         requested.push(0);
-        hd._txs_by_external_index[0] = [cachedTx, receiveAndSweep];
+        // the real fetchTransactions stores a new object for every fetched transaction
+        hd._txs_by_external_index[0] = [{ ...cachedTx }, { ...receiveAndSweep }];
       }
     });
 
