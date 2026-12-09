@@ -173,6 +173,33 @@ describe('DfxServicesButtons rendered service actions', () => {
     await waitFor(() => expect(mockOpenServices).toHaveBeenCalledWith('main-wallet', '1', 'buy'));
   });
 
+  it('targets the Spark wallet, not a lightning.space wallet listed before it', async () => {
+    const lds = makeWallet({ type: LightningLdsWallet.type, getID: () => 'lds-wallet' });
+    const spark = makeWallet({ type: SparkWallet.type, getID: () => 'spark-wallet' });
+    const screen = render(
+      <BlueStorageContext.Provider value={{ wallets: [lds, spark], isDfxPos: false, isDfxSwap: false }}>
+        <DfxServicesButtons />
+      </BlueStorageContext.Provider>,
+    );
+
+    fireEvent.press(screen.getByTestId('dfx-buy-en'));
+
+    await waitFor(() => expect(mockOpenServices).toHaveBeenCalledWith('spark-wallet', '1', 'buy'));
+  });
+
+  it('falls back to the main wallet when a lightning.space wallet is the only Lightning wallet', async () => {
+    const lds = makeWallet({ type: LightningLdsWallet.type, getID: () => 'lds-wallet' });
+    const screen = render(
+      <BlueStorageContext.Provider value={{ wallets: [lds], isDfxPos: false, isDfxSwap: false }}>
+        <DfxServicesButtons />
+      </BlueStorageContext.Provider>,
+    );
+
+    fireEvent.press(screen.getByTestId('dfx-buy-en'));
+
+    await waitFor(() => expect(mockOpenServices).toHaveBeenCalledWith('main-wallet', '1', 'buy'));
+  });
+
   it('passes Spark sell and swap the full balance, remembers it, and still haircuts LNbits', async () => {
     const fetchBalance = jest.fn().mockResolvedValue(undefined);
     const spark = makeWallet({ type: SparkWallet.type, fetchBalance });

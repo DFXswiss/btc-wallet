@@ -1,6 +1,6 @@
 # Lightning payments
 
-This area covers receiving and paying over Lightning: amount invoices and static address or LNURL QR codes, invoice and preimage views, paying BOLT11 invoices, Lightning addresses and LNURL-pay, LNURL-auth and LNURL-withdraw routing, LNDHub point-of-sale mode, the LApp browser (WebLN), and how Lightning rows appear in transaction history. Wallet types involved are LDS (`lightningLdsWallet`), plain LNDHub (`lightningCustodianWallet`), and Spark (`sparkWallet`); when more than one exists, LNDHub is preferred over Spark for the default Lightning wallet.
+This area covers receiving and paying over Lightning: amount invoices and static address or LNURL QR codes, invoice and preimage views, paying BOLT11 invoices, Lightning addresses and LNURL-pay, LNURL-auth and LNURL-withdraw routing, LNDHub point-of-sale mode, the LApp browser (WebLN), and how Lightning rows appear in transaction history. Wallet types involved are LDS (`lightningLdsWallet`), plain LNDHub (`lightningCustodianWallet`), and Spark (`sparkWallet`); when more than one exists, a custom LNDHub wallet is preferred over Spark for the default Lightning wallet, and an LDS wallet is never the default (lightning.space discontinued its service).
 
 ## L-10 Receive Lightning: invoice with amount
 
