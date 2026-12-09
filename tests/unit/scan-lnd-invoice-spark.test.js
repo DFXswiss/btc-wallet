@@ -264,13 +264,32 @@ describe('ScanLndInvoice fee mark', () => {
     assert.strictEqual(screen.queryByText(feeRangeText(Math.round(100 * 0.03))), null);
     expect(wallet.getPaymentFeeWithoutSending).not.toHaveBeenCalled();
   });
-  it('shows Free for an LDS payment to an internal DFX domain', async () => {
+  it('shows Free for a custom LNDHub payment to an internal DFX domain', async () => {
     mockLnurl('api.dfx.swiss', 1000);
-    const wallet = makeLdsWallet();
+    const wallet = makeLndhubWallet();
     const screen = renderScan(wallet);
 
     await waitFor(() => screen.getByText(loc._.free));
     assert.strictEqual(screen.queryByText(feeRangeText(Math.round(1000 * 0.03))), null);
+  });
+
+  it('pays with the Spark wallet, not with a lightning.space wallet it was opened with', async () => {
+    mockLnurl('example.com', 1000);
+    const lds = makeLdsWallet();
+    const spark = makeSparkWallet();
+    const screen = renderScan(lds, { wallets: [lds, spark] });
+
+    await waitFor(() => screen.getByText(loc.lnd.next));
+    expect(mockSetParams).toHaveBeenCalledWith({ walletID: spark.getID() });
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('goes back when a lightning.space wallet is the only Lightning wallet', async () => {
+    mockLnurl('example.com', 1000);
+    const lds = makeLdsWallet();
+    renderScan(lds, { wallets: [lds, makeOnchainWallet()] });
+
+    await waitFor(() => expect(mockGoBack).toHaveBeenCalled());
   });
 
   it('shows the 3-percent LNDHub fee range for a domain that is not free', async () => {
@@ -462,8 +481,8 @@ describe('ScanLndInvoice fee mark', () => {
     assert.strictEqual(screen.queryByText(loc._.free), null);
   });
 
-  it('marks an LDS Lightning address on an internal domain as free', async () => {
-    const wallet = makeLdsWallet();
+  it('marks a custom LNDHub Lightning address on an internal domain as free', async () => {
+    const wallet = makeLndhubWallet();
     const screen = renderScan(wallet, { uri: 'tea@dfx.swiss' });
 
     await waitFor(() => screen.getByText('tea@dfx.swiss'));

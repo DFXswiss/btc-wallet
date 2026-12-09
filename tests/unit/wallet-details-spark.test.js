@@ -213,6 +213,19 @@ describe('WalletDetails Spark vs LNDHub blocks', () => {
     expect(screen.getByText(loc.wallets.details_export_backup)).toBeTruthy();
   });
 
+  it('says that lightning.space was discontinued and the wallet can be deleted, on LDS wallets only', async () => {
+    const lds = renderDetails(makeWallet('lightningLdsWallet', { id: 'lds-details-retired', proof: 'proof-retired' }));
+    await waitFor(() => expect(lds.getByText(loc.wallets.details_type)).toBeTruthy());
+    expect(lds.getByTestId('RetiredLdsNotice')).toBeTruthy();
+    expect(lds.getByText(loc.wallets.lds_retired_notice)).toBeTruthy();
+    expect(lds.getByTestId('DeleteButton')).toBeTruthy();
+    lds.unmount();
+
+    const spark = renderDetails(makeWallet('sparkWallet', { id: 'spark-details-not-retired' }));
+    await waitFor(() => expect(spark.getByText(loc.wallets.details_type)).toBeTruthy());
+    expect(spark.queryByTestId('RetiredLdsNotice')).toBeNull();
+  });
+
   it('hides ownership proof and exposes backup export for a Lightning wallet', async () => {
     const wallet = makeWallet('sparkWallet', { id: 'spark-details-1' });
     const screen = renderDetails(wallet);

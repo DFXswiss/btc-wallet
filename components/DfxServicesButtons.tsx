@@ -23,7 +23,6 @@ import NetworkTransactionFees, { NetworkTransactionFee } from '../models/network
 import { AbstractHDElectrumWallet } from '../class/wallets/abstract-hd-electrum-wallet';
 import { Utxo } from '../class/wallets/types';
 import { BlueText } from '../BlueComponents';
-import { LightningLdsWallet } from '../class/wallets/lightning-lds-wallet';
 import { SparkWallet } from '../class/wallets/spark-wallet';
 import { useWalletContext } from '../contexts/wallet.context';
 import { DfxMaxAmount } from '../helpers/dfxMaxAmount';
@@ -42,10 +41,9 @@ const DfxServicesButtons = ({ walletID }: { walletID: string }) => {
 
   const wallet = useMemo(() => {
     const selectedWallet = wallets.find((w: AbstractHDElectrumWallet) => w.getID() === walletID);
-    // Without a selected wallet, a Lightning wallet DFX can sign in, else the main wallet.
-    const dfxLightningWallet =
-      wallets.find((w: AbstractHDElectrumWallet) => w.type === LightningLdsWallet.type) ||
-      wallets.find((w: AbstractHDElectrumWallet) => w.type === SparkWallet.type);
+    // Without a selected wallet, the Spark wallet, else the main wallet. A lightning.space wallet is never the
+    // target: the service was discontinued.
+    const dfxLightningWallet = wallets.find((w: AbstractHDElectrumWallet) => w.type === SparkWallet.type);
     return selectedWallet || dfxLightningWallet || mainWallet;
   }, [wallets, walletID]);
   const isDfxAvailable = Boolean(wallet) && isAvailableFor(wallet.getID());

@@ -41,6 +41,8 @@ import { SparkWallet } from '../../class/wallets/spark-wallet';
 import BoltCard from '../../class/boltcard';
 import scanqrHelper from '../../helpers/scan-qr';
 import DfxServicesButtons from '../../components/DfxServicesButtons';
+import RetiredLdsNotice from '../../components/RetiredLdsNotice';
+import { isRetiredLdsWallet } from '../../helpers/lightning-wallet';
 
 const fs = require('../../blue_modules/fs');
 
@@ -424,7 +426,7 @@ const Asset = ({ navigation }) => {
           </TouchableOpacity>
         </View>
       )}
-      {!isMultiSig() && <DfxServicesButtons walletID={wallet.getID()} />}
+      {isRetiredLdsWallet(wallet) ? <RetiredLdsNotice /> : !isMultiSig() && <DfxServicesButtons walletID={wallet.getID()} />}
       {isLightningTestnet() && (
         <View style={styles.testnetBanner}>
           <Text>Testnet</Text>

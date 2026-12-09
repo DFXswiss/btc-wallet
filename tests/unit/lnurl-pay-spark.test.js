@@ -1076,13 +1076,21 @@ describe('LnurlPay fee mark', () => {
     assert.strictEqual(screen.queryByText(freeFeeText()), null);
   });
 
-  it('still shows Free for an LDS payment to an internal DFX domain', async () => {
+  it('no longer shows Free for a discontinued lightning.space wallet paying an internal DFX domain', async () => {
     mockLnurlDomain('api.dfx.swiss');
     const wallet = makeLdsWallet();
     const screen = renderPay(wallet, { invoice: undefined, lnurl: 'LNURL1TEST', walletID: wallet.getID() });
 
+    await waitFor(() => screen.getByText(feeRangeText(Math.round(1000 * 0.03))));
+    assert.strictEqual(screen.queryByText(freeFeeText()), null);
+  });
+
+  it('still shows Free for a custom LNDHub payment to an internal DFX domain', async () => {
+    mockLnurlDomain('api.dfx.swiss');
+    const wallet = makeLndhubWallet();
+    const screen = renderPay(wallet, { invoice: undefined, lnurl: 'LNURL1TEST', walletID: wallet.getID() });
+
     await waitFor(() => screen.getByText(freeFeeText()));
-    assert.strictEqual(screen.queryByText(loc.lnd.payButton) === null, false);
   });
 
   it('shows the 3-percent LNDHub fee range for a domain that is not free', async () => {

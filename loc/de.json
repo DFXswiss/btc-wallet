@@ -536,6 +536,8 @@
     "lightning_spark_source_missing": "Lightning gehört zu \"{label}\". Diese Wallet ist nicht mehr in der App. Stelle sie wieder her, um Lightning zu nutzen.",
     "lightning_spark_address_unavailable": "Es ist noch keine Empfangsadresse verfügbar. Prüfe die Wallet-Verbindung und versuche es erneut.",
     "lightning_account_check_failed": "Das bestehende Lightning-Konto konnte nicht geprüft werden. Es wurde nichts hinzugefügt. Versuche es erneut.",
+    "lds_retired_label": "lightning.space (eingestellt)",
+    "lds_retired_notice": "lightning.space hat den Dienst eingestellt. Diese Wallet kann nicht mehr verwendet werden und kann gelöscht werden.",
     "lightning_spark_private_mode": "Privatmodus",
     "lightning_spark_private_mode_hint": "Verbirgt deine Überweisungen vor öffentlichen Explorern",
     "lightning_spark_private_mode_error": "Privatmodus konnte nicht geändert werden. Bitte erneut versuchen.",

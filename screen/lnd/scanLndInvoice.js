@@ -23,10 +23,10 @@ import { BlueStorageContext } from '../../blue_modules/storage-context';
 import alert from '../../components/Alert';
 import DeeplinkSchemaMatch from '../../class/deeplink-schema-match';
 import { isFreeDomain, isInternalDomain } from '../../helpers/freeLightningDomains';
-import { getLightningWallet, walletWaivesDomainFees } from '../../helpers/lightning-wallet';
+import { getLightningWallet, isRetiredLdsWallet, walletWaivesDomainFees } from '../../helpers/lightning-wallet';
 const currency = require('../../blue_modules/currency');
 
-/** LNDHub (custodian / LDS) waives fees for listed domains. Spark does not. */
+/** Only a custom LNDHub wallet waives fees for listed domains. Spark and lightning.space wallets do not. */
 const ScanLndInvoice = () => {
   const { wallets } = useContext(BlueStorageContext);
   const { colors } = useTheme();
@@ -35,12 +35,16 @@ const ScanLndInvoice = () => {
   const sparkDestination = typeof uri === 'string' && (SparkWallet.isSparkPaymentUri(uri) || SparkWallet.isSparkAddress(uri));
   /** @type {LightningCustodianWallet | SparkWallet} */
   const wallet = useMemo(() => {
-    const chosen = wallets.find(item => item.getID() === walletID);
+    // A discontinued lightning.space wallet cannot pay: it is never chosen or offered.
+    const chosen = wallets.find(item => item.getID() === walletID && !isRetiredLdsWallet(item));
     if (chosen && (!sparkDestination || chosen.type === SparkWallet.type)) return chosen;
     return sparkDestination ? wallets.find(item => item.type === SparkWallet.type) : getLightningWallet(wallets);
   }, [sparkDestination, walletID, wallets]);
   const suitableWallets = useMemo(
-    () => wallets.filter(item => (sparkDestination ? item.type === SparkWallet.type : item.chain === Chain.OFFCHAIN)),
+    () =>
+      wallets.filter(item =>
+        sparkDestination ? item.type === SparkWallet.type : item.chain === Chain.OFFCHAIN && !isRetiredLdsWallet(item),
+      ),
     [sparkDestination, wallets],
   );
   const { navigate, setParams, goBack } = useNavigation();
