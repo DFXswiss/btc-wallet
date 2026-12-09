@@ -18,7 +18,7 @@ appId: swiss.dfx.bitcoin
     timeout: 15000
 
 # On-Chain-Wallet → Wallet-Einstellungen (committiert als 03-wallet-einstellungen).
-# Lightning-Wallet / Multi-Device-Wallet: ohne Wallet deaktiviert; mit Spark/LDS
+# Lightning-Wallet / Multi-Device-Wallet: ohne Wallet deaktiviert; mit Spark oder Custom-LNDHub
 # bzw. Multisig oeffnet der Eintrag WalletDetails. Das fehlende Spark-Einstellungs-
 # PNG ist eine dokumentierte redaktionelle Luecke, nicht „kein Bildschirm" —
 # daher kein takeScreenshot und kein Tap in diesem Flow.

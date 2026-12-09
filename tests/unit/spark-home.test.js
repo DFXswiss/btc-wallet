@@ -2,8 +2,8 @@ import React, { useState, useCallback } from 'react';
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
-import { ActivityIndicator, Alert, I18nManager, InteractionManager, Platform } from 'react-native';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { ActivityIndicator, Alert, I18nManager, InteractionManager, Platform, StyleSheet } from 'react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 const mockReactFlags = { hideTotalWallet: false, deactivateWalletRows: false };
 jest.mock('react', () => {
@@ -655,6 +655,16 @@ describe('home screen wallet rows and receive/send', () => {
       pressLightningAdd(screen);
     });
     await waitFor(() => expect(mockConnect).toHaveBeenCalled());
+  });
+
+  it('puts every discontinued row in the scrollable wallet list, clear of the action buttons', async () => {
+    const screen = renderHome([makeOnChain(), makeLds('lds-a', 0), makeLds('lds-b', 0), makeLds('lds-c', 0)]);
+    await waitFor(() => expect(screen.getAllByTestId('RetiredLdsWalletRow')).toHaveLength(3));
+
+    const list = screen.getByTestId('HomeWalletList');
+    expect(list.type).toBe('RCTScrollView');
+    expect(within(list).getAllByTestId('RetiredLdsWalletRow')).toHaveLength(3);
+    expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBeGreaterThan(0);
   });
 
   it('lists no discontinued row without an LDS wallet', async () => {

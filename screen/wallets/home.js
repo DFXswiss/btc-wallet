@@ -7,6 +7,7 @@ import {
   PixelRatio,
   Platform,
   Image,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -388,7 +389,7 @@ const WalletHome = ({ navigation }) => {
         </View>
       )}
       <DfxServicesButtons />
-      <View style={[styles.list, stylesHook.list]}>
+      <ScrollView testID="HomeWalletList" style={[styles.list, stylesHook.list]} contentContainerStyle={styles.listContent}>
         {displayWallets.map((item, i) => (
           <TouchableOpacity
             key={i}
@@ -433,7 +434,7 @@ const WalletHome = ({ navigation }) => {
             )}
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
       <FContainer ref={walletActionButtonsRef}>
         {wallet?.allowReceive() && (
           <FButton
@@ -581,6 +582,10 @@ const styles = StyleSheet.create({
   },
   list: {
     flex: 1,
+  },
+  // Keeps the last row above the floating Receive/Scan/Send buttons.
+  listContent: {
+    paddingBottom: 90,
   },
   walletBalance: {
     color: 'white',
