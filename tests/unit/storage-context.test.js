@@ -250,24 +250,45 @@ describe('rollbackWalletIfSaveFailed', () => {
 });
 
 describe('snapshotWalletRefreshState', () => {
-  it('restores the refresh state of a watch-only wallet inside its _hdWalletInstance and leaves other fields alone', () => {
-    const instance = { _txs_by_internal_index: { 1: [{ txid: 'a' }] }, next_free_change_address_index: 2 };
-    const wallet = { label: 'w', _hdWalletInstance: instance, transactions_raw: [{ id: 1 }] };
+  it('puts back a dropped cache entry of a watch-only wallet inside its _hdWalletInstance, with its old balance', () => {
+    const instance = {
+      _txs_by_external_index: {},
+      _txs_by_internal_index: { 1: [{ txid: 'a' }] },
+      _balances_by_internal_index: { 1: { c: 5, u: 0 } },
+    };
+    const wallet = { _hdWalletInstance: instance };
     const restore = snapshotWalletRefreshState(wallet);
 
-    instance._txs_by_internal_index[1].push({ txid: 'b' });
-    instance.next_free_change_address_index = 3;
-    wallet.transactions_raw = [];
-    wallet._lastTxFetch = 123;
-    wallet.label = 'renamed';
+    delete instance._txs_by_internal_index[1];
+    instance._balances_by_internal_index[1] = { c: 9, u: 0 };
     restore();
 
-    expect(wallet._hdWalletInstance).toBe(instance);
     expect(instance._txs_by_internal_index).toEqual({ 1: [{ txid: 'a' }] });
-    expect(instance.next_free_change_address_index).toBe(2);
-    expect(wallet.transactions_raw).toEqual([{ id: 1 }]);
-    expect(wallet).not.toHaveProperty('_lastTxFetch');
-    expect(wallet.label).toBe('renamed');
+    expect(instance._balances_by_internal_index).toEqual({ 1: { c: 5, u: 0 } });
+  });
+
+  it('never replaces what another writer put in after the snapshot', () => {
+    const newTx = { txid: 'new' };
+    const wallet = {
+      _txs_by_external_index: { 0: [{ txid: 'old' }] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 1, u: 0 } },
+      user_invoices_raw: [{ id: 1 }],
+      balance: 1,
+    };
+    const restore = snapshotWalletRefreshState(wallet);
+
+    // a concurrent refresh refilled the entry and a new invoice was added
+    wallet._txs_by_external_index[0] = [newTx];
+    wallet._balances_by_external_index[0] = { c: 2, u: 0 };
+    wallet.user_invoices_raw.push({ id: 2 });
+    wallet.balance = 2;
+    restore();
+
+    expect(wallet._txs_by_external_index).toEqual({ 0: [newTx] });
+    expect(wallet._balances_by_external_index).toEqual({ 0: { c: 2, u: 0 } });
+    expect(wallet.user_invoices_raw).toEqual([{ id: 1 }, { id: 2 }]);
+    expect(wallet.balance).toBe(2);
   });
 });
 
@@ -736,6 +757,71 @@ describe('BlueStorageProvider', () => {
     expect(BlueApp.saveToDisk).toHaveBeenCalledTimes(1);
     expect(atSave.txs).toEqual({ 0: [cachedTx] });
     expect(atSave.balances).toEqual({ 0: { c: 1000, u: 0 } });
+  });
+
+  it('joins a refresh that is already running instead of starting a second chain', async () => {
+    let releaseBalance;
+    const wallet = makeWallet({
+      fetchBalance: jest.fn(
+        () =>
+          new Promise(resolve => {
+            releaseBalance = resolve;
+          }),
+      ),
+    });
+    BlueApp.wallets = [wallet];
+    await renderProvider();
+    BlueApp.saveToDisk.mockClear();
+
+    let first;
+    let second;
+    await act(async () => {
+      first = latestCtx.refreshAllWalletTransactions();
+      second = latestCtx.refreshAllWalletTransactions();
+    });
+    expect(second).toBe(first);
+    await waitFor(() => expect(wallet.fetchBalance).toHaveBeenCalled());
+
+    await act(async () => {
+      releaseBalance();
+      await first;
+    });
+
+    expect(wallet.fetchBalance).toHaveBeenCalledTimes(1);
+    expect(BlueApp.saveToDisk).toHaveBeenCalledTimes(1);
+
+    // once the running refresh ended, the next call starts a new one
+    wallet.fetchBalance.mockResolvedValue(undefined);
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+    expect(wallet.fetchBalance).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts back the cache a failed fetchAndSaveWalletTransactions dropped, so a later save does not persist the gap', async () => {
+    const cachedTx = { txid: 'cached', confirmations: 10 };
+    const wallet = makeWallet({
+      _balances_by_external_index: { 0: { c: 1000, u: 0 } },
+      _txs_by_external_index: { 0: [cachedTx] },
+    });
+    wallet.fetchBalance = jest.fn(async () => {
+      delete wallet._txs_by_external_index[0];
+      wallet._balances_by_external_index[0] = { c: 2000, u: 0 };
+    });
+    BlueApp.wallets = [wallet];
+    await renderProvider();
+    BlueApp.fetchWalletBalances.mockImplementation(async index => BlueApp.wallets[index].fetchBalance());
+    BlueApp.fetchWalletTransactions.mockRejectedValue(new Error('electrum timeout'));
+    BlueApp.saveToDisk.mockClear();
+
+    await act(async () => {
+      await latestCtx.fetchAndSaveWalletTransactions(wallet.getID());
+    });
+
+    expect(wallet.fetchBalance).toHaveBeenCalledTimes(1);
+    expect(BlueApp.saveToDisk).not.toHaveBeenCalled();
+    expect(wallet._txs_by_external_index).toEqual({ 0: [cachedTx] });
+    expect(wallet._balances_by_external_index).toEqual({ 0: { c: 1000, u: 0 } });
   });
 
   it('saves, shows and stamps the refresh when every wallet succeeds', async () => {

@@ -15,84 +15,64 @@ export const rollbackWalletIfSaveFailed = async (saved, removeWallet, persist) =
   throw new Error('Failed to save wallet to storage.');
 };
 
-// Fields that fetchBalance / fetchTransactions / fetchPendingTransactions / fetchUserInvoices
-// write. Balances and transaction caches belong together: HD wallets drop the cached
-// transactions of an address whose balance changed so that fetchTransactions refetches them.
-const REFRESH_STATE_KEYS = [
-  'balance',
-  'unconfirmed_balance',
-  'balance_raw',
-  'utxo',
-  '_utxo',
-  '_lastBalanceFetch',
-  '_lastTxFetch',
-  'next_free_address_index',
-  'next_free_change_address_index',
-  '_next_free_payment_code_address_index',
-  '_balances_by_external_index',
-  '_balances_by_internal_index',
-  '_balances_by_payment_code_index',
-  '_txs_by_external_index',
-  '_txs_by_internal_index',
-  '_txs_by_payment_code_index',
-  'transactions_raw',
-  'pending_transactions_raw',
-  'user_invoices_raw',
+// HD Electrum wallets drop the cached transactions of an address whose balance changed
+// (AbstractHDElectrumWallet._fetchBalance) so that the following fetchTransactions refetches
+// them. These are the caches and the balance maps they pair with.
+const DROPPED_CACHES = [
+  ['_txs_by_external_index', '_balances_by_external_index'],
+  ['_txs_by_internal_index', '_balances_by_internal_index'],
 ];
 
-const isPlainContainer = value => {
-  if (Array.isArray(value)) return true;
-  if (value === null || typeof value !== 'object') return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-};
+const isObject = value => value !== null && typeof value === 'object';
 
-const cloneState = value => {
-  if (Array.isArray(value)) return value.map(cloneState);
-  if (isPlainContainer(value)) {
-    const copy = {};
-    for (const key of Object.keys(value)) copy[key] = cloneState(value[key]);
-    return copy;
+const captureCaches = target => {
+  if (!isObject(target)) return null;
+  const captured = [];
+  for (const [txsKey, balancesKey] of DROPPED_CACHES) {
+    const txs = target[txsKey];
+    // A single-address wallet keeps a flat array here and replaces it in one assignment.
+    if (!isObject(txs) || Array.isArray(txs)) continue;
+    const balances = isObject(target[balancesKey]) ? target[balancesKey] : {};
+    const entries = [];
+    for (const index of Object.keys(txs)) {
+      if (!Array.isArray(txs[index])) continue;
+      entries.push({ index, txs: txs[index].slice(), balance: balances[index] });
+    }
+    captured.push({ txsKey, balancesKey, entries });
   }
-  return value;
+  return captured;
 };
 
-const captureFields = target => {
-  const fields = [];
-  for (const key of REFRESH_STATE_KEYS) {
-    const present = Object.prototype.hasOwnProperty.call(target, key);
-    fields.push({ key, present, value: present ? cloneState(target[key]) : undefined });
-  }
-  return fields;
-};
-
-const restoreFields = (target, fields) => {
-  for (const { key, present, value } of fields) {
-    if (present) {
-      target[key] = cloneState(value);
-    } else {
-      delete target[key];
+const refillCaches = (target, captured) => {
+  if (!captured) return;
+  for (const { txsKey, balancesKey, entries } of captured) {
+    const txs = target[txsKey];
+    if (!isObject(txs) || Array.isArray(txs)) continue;
+    for (const { index, txs: cachedTxs, balance } of entries) {
+      // Only an index that is missing now is put back: whatever is present was written by
+      // this or another writer after the snapshot and is never replaced.
+      if (Object.prototype.hasOwnProperty.call(txs, index)) continue;
+      txs[index] = cachedTxs.slice();
+      // The old balance goes back with its old transactions, so the next fetchBalance sees
+      // the change again and drops and refetches this address.
+      if (balance !== undefined && isObject(target[balancesKey])) target[balancesKey][index] = balance;
     }
   }
 };
 
 /**
- * Captures the refresh state of a wallet (balances, address indexes and transaction caches) and
- * returns a function that puts it back. A watch-only wallet keeps that state in its
- * _hdWalletInstance, which is captured and restored as well.
+ * Captures the transaction caches an HD wallet's fetchBalance may drop, and returns a function
+ * that puts back the cache entries that are still missing, each with the balance entry it was
+ * cached with. It never replaces or removes data that is present when it runs, so a refresh or
+ * a writer that ran in between is kept. A watch-only wallet keeps these caches in its
+ * _hdWalletInstance, which is covered as well.
  */
 export const snapshotWalletRefreshState = wallet => {
-  const own = captureFields(wallet);
-  const hadHdInstance = Object.prototype.hasOwnProperty.call(wallet, '_hdWalletInstance');
-  const hdInstance = hadHdInstance ? wallet._hdWalletInstance : undefined;
-  const nested = hdInstance && typeof hdInstance === 'object' ? captureFields(hdInstance) : null;
+  const own = captureCaches(wallet);
+  const hdInstance = isObject(wallet._hdWalletInstance) ? wallet._hdWalletInstance : null;
+  const nested = captureCaches(hdInstance);
   return () => {
-    restoreFields(wallet, own);
-    if (hadHdInstance) {
-      wallet._hdWalletInstance = hdInstance;
-      if (nested) restoreFields(hdInstance, nested);
-    } else {
-      delete wallet._hdWalletInstance;
-    }
+    refillCaches(wallet, own);
+    if (hdInstance && wallet._hdWalletInstance === hdInstance) refillCaches(hdInstance, nested);
   };
 };

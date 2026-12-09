@@ -16,7 +16,7 @@ On-chain (and shared) transaction history on the wallet screen, transaction stat
 
 **Not supported.** Pull-to-refresh; per-list search or type filter; configurable block explorer.
 
-**Depends on.** Electrum / wallet transaction refresh; fiat rate when the preferred unit is fiat; cached transactions when the server is unreachable (refresh errors are only logged). Refresh failures are isolated per wallet: a wallet whose refresh fails is logged, keeps its state from before that refresh and is retried on the next interval, while the other wallets are still saved and shown; the refresh counts as successful when at least one wallet refreshed.
+**Depends on.** Electrum / wallet transaction refresh; fiat rate when the preferred unit is fiat; cached transactions when the server is unreachable (refresh errors are only logged). Refresh failures are isolated per wallet: a wallet whose refresh fails is logged, gets back the cached transactions its balance check dropped (with their old balances) and is retried on the next interval, while the other wallets are still saved and shown; the refresh counts as successful when at least one wallet refreshed.
 
 **Known issues.** None recorded.
 

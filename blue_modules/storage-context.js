@@ -176,7 +176,19 @@ export const BlueStorageProvider = ({ children }) => {
     saveToDisk();
   };
 
-  const refreshAllWalletTransactions = async () => {
+  // A refresh that is asked for while one runs joins the running one instead of starting a
+  // second chain on the same wallet objects.
+  const refreshAllInFlight = useRef(null);
+  const refreshAllWalletTransactions = () => {
+    if (refreshAllInFlight.current) return refreshAllInFlight.current;
+    const run = runRefreshAllWalletTransactions().finally(() => {
+      refreshAllInFlight.current = null;
+    });
+    refreshAllInFlight.current = run;
+    return run;
+  };
+
+  const runRefreshAllWalletTransactions = async () => {
     if (!BlueApp.wallets.length) return;
 
     // Each wallet is refreshed on its own: one failing wallet (e.g. an unreachable LNDhub
@@ -185,9 +197,9 @@ export const BlueStorageProvider = ({ children }) => {
     // wallet refreshed. The stamp has two readers: revalidateBalancesInterval restarts the loop
     // when it is older than 40 s (restarting cannot repair a wallet whose server is gone), and
     // the Electrum settings show it as "Last Connection". When every wallet fails, nothing is
-    // saved or stamped, as before. A wallet that fails is put back to its state before this
-    // refresh, so the save never persists it half-updated (e.g. new balances with the
-    // transaction caches that fetchBalance dropped but fetchTransactions did not refill).
+    // saved or stamped, as before. For a wallet that fails, the transaction caches its
+    // fetchBalance dropped and that are still missing are put back with their old balances,
+    // so the save does not persist new balances next to an emptied cache.
     let anySucceeded = false;
     try {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.ALL);
@@ -232,6 +244,7 @@ export const BlueStorageProvider = ({ children }) => {
   const fetchAndSaveWalletTransactions = async walletID => {
     const index = wallets.findIndex(wallet => wallet.getID() === walletID);
     let noErr = true;
+    let restore = null;
     try {
       // 5sec debounce:
       setWalletTransactionUpdateStatus(walletID);
@@ -241,10 +254,13 @@ export const BlueStorageProvider = ({ children }) => {
       _lastTimeTriedToRefetchWallet[walletID] = +new Date();
 
       await BlueElectrum.waitTillConnected();
+      if (BlueApp.wallets[index]) restore = snapshotWalletRefreshState(BlueApp.wallets[index]);
       await fetchWalletBalances(index);
       await fetchWalletTransactions(index);
     } catch (err) {
       noErr = false;
+      // Not saved here, but a later save must not persist the caches fetchBalance dropped.
+      if (restore) restore();
       console.warn(`fetchAndSaveWalletTransactions: wallet index ${index} failed, retrying on next refresh`, err);
     } finally {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.NONE);
