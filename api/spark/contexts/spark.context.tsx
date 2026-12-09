@@ -209,8 +209,9 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
   const sparkWalletRef = useRef<SparkWallet | undefined>(undefined);
   const walletsRef = useRef(wallets);
   const lnAddressRegisterAttemptedRef = useRef(false);
-  // Name of an address the wallet had on another LNURL domain; tried first when it registers again.
-  const movedLnAddressNameRef = useRef<string | undefined>(undefined);
+  // Name of the address a wallet had on another LNURL domain, by identity; tried first when that wallet registers again.
+  // Keyed by identity so a late refresh of a replaced wallet cannot hand its name to the next one.
+  const movedLnAddressNamesRef = useRef(new Map<string, string>());
   // Session that finished a sync; before that a lookup may miss an address the seed already has.
   const syncedSessionRef = useRef<number | null>(null);
   const createSparkWalletRef = useRef<((source?: OnChainMnemonicWallet) => Promise<SparkWallet | null>) | undefined>(undefined);
@@ -238,12 +239,14 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
         // After BREEZ_LNURL_DOMAIN changed, the stored address and the SDK cache can still name the old domain,
         // which does not serve it: stop showing it and register again on the configured domain, under the old name first.
         const sdkAddress = servedLightningAddress(lnInfo?.lightningAddress);
+        const movedNames = movedLnAddressNamesRef.current;
         if (target.lnAddress && !servedLightningAddress(target.lnAddress)) {
-          movedLnAddressNameRef.current = lightningAddressName(target.lnAddress);
+          const oldName = lightningAddressName(target.lnAddress);
+          if (oldName && target.identityPubkey) movedNames.set(target.identityPubkey, oldName);
           writeLightningAddress(target, undefined);
         }
         if (sdkAddress) {
-          movedLnAddressNameRef.current = undefined;
+          if (target.identityPubkey) movedNames.delete(target.identityPubkey);
           writeLightningAddress(target, sdkAddress);
         } else if (
           !target.lnAddress &&
@@ -257,11 +260,11 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
               target.identityPubkey,
               loc.wallets.lightning_spark_wallet_label,
               lease,
-              movedLnAddressNameRef.current ?? lightningAddressName(lnInfo?.lightningAddress),
+              movedNames.get(target.identityPubkey) ?? lightningAddressName(lnInfo?.lightningAddress),
             );
             lease.assertLive();
             if (registered) {
-              movedLnAddressNameRef.current = undefined;
+              movedNames.delete(target.identityPubkey);
               writeLightningAddress(target, registered);
             }
           } catch (e) {
@@ -362,7 +365,7 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
   // Connect when a Spark wallet exists, and again when that wallet is replaced.
   useEffect(() => {
     lnAddressRegisterAttemptedRef.current = false;
-    movedLnAddressNameRef.current = undefined;
+    movedLnAddressNamesRef.current.clear();
     if (!walletsInitialized) return;
     const spark = getSparkWallet(walletsRef.current);
     if (!spark) {

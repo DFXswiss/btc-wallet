@@ -2427,6 +2427,53 @@ describe('SparkContextProvider after a change of the LNURL domain', () => {
     warn.mockRestore();
   });
 
+  it('does not give the old name of a replaced wallet to the next Spark identity', async () => {
+    const previous = storedWallet('previous-pk', OLD_ADDRESS);
+    const next = SparkWallet.create('next-pk');
+    next.fetchBalance = jest.fn().mockResolvedValue(undefined);
+    next.fetchTransactions = jest.fn().mockResolvedValue(undefined);
+    next.fetchUserInvoices = jest.fn().mockResolvedValue(undefined);
+    let releaseLookup;
+    mockSdk.getLightningAddress.mockImplementationOnce(() => new Promise(resolve => (releaseLookup = resolve)));
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    const setWalletsRef = { current: null };
+    function Harness() {
+      const [wallets, setWallets] = React.useState([hdWallet, previous]);
+      React.useEffect(() => {
+        setWalletsRef.current = setWallets;
+      }, [setWallets]);
+      return (
+        <BlueStorageContext.Provider value={{ wallets, walletsInitialized: true, addAndSaveWallet, saveToDisk, deleteWallet }}>
+          <SparkContextProvider>
+            <Probe />
+          </SparkContextProvider>
+        </BlueStorageContext.Provider>
+      );
+    }
+    render(<Harness />);
+    await waitFor(() => expect(mockSdk.getLightningAddress).toHaveBeenCalledTimes(1));
+
+    // The wallet set swaps while the previous wallet's refresh still waits for its lookup.
+    const connects = mockConnect.mock.calls.length;
+    await act(async () => {
+      setWalletsRef.current([hdWallet, next]);
+    });
+    await waitFor(() => expect(mockConnect.mock.calls.length).toBeGreaterThan(connects));
+    await act(async () => {
+      releaseLookup(undefined);
+    });
+    await waitFor(() => assert.strictEqual(previous.lnAddress, undefined));
+
+    mockGetSessionIdentity.mockReturnValue('next-pk');
+    await emitSynced();
+    await waitFor(() => expect(mockSdk.registerLightningAddress).toHaveBeenCalledTimes(1));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls.map(([req]) => req.username)).not.toContain(OLD_NAME);
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledWith({
+      username: expectedUsername('next-pk'),
+      description: loc.wallets.lightning_spark_wallet_label,
+    });
+  });
+
   it('keeps the old address hidden when registering on the configured domain fails', async () => {
     mockSdk.getLightningAddress.mockResolvedValue(undefined);
     mockSdk.registerLightningAddress.mockRejectedValue(new Error('register down'));
