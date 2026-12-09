@@ -62,7 +62,10 @@ const WalletHome = ({ navigation }) => {
   const { setParams, navigate } = useNavigation();
   const { colors, scanImage } = useTheme();
   const walletActionButtonsRef = useRef();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  // Keeps the last row above the floating Receive/Scan/Send buttons: FContainer is 6.3% of the screen height
+  // (at least 44) and sits 30 (Android 20) above the bottom; 16 more leave a gap.
+  const listBottomPadding = Math.max(44, height * 0.063) + (Platform.OS === 'android' ? 20 : 30) + 16;
   const isFocused = useIsFocused();
   const getPrivateText = usePrivateText();
   const insets = useSafeAreaInsets();
@@ -389,7 +392,11 @@ const WalletHome = ({ navigation }) => {
         </View>
       )}
       <DfxServicesButtons />
-      <ScrollView testID="HomeWalletList" style={[styles.list, stylesHook.list]} contentContainerStyle={styles.listContent}>
+      <ScrollView
+        testID="HomeWalletList"
+        style={[styles.list, stylesHook.list]}
+        contentContainerStyle={{ paddingBottom: listBottomPadding }}
+      >
         {displayWallets.map((item, i) => (
           <TouchableOpacity
             key={i}
@@ -582,10 +589,6 @@ const styles = StyleSheet.create({
   },
   list: {
     flex: 1,
-  },
-  // Keeps the last row above the floating Receive/Scan/Send buttons.
-  listContent: {
-    paddingBottom: 90,
   },
   walletBalance: {
     color: 'white',

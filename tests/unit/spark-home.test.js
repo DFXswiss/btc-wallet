@@ -667,6 +667,20 @@ describe('home screen wallet rows and receive/send', () => {
     expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBeGreaterThan(0);
   });
 
+  it('pads the wallet list past the top of the floating action bar on a tall iPad screen', async () => {
+    const RN = require('react-native');
+    const dims = jest.spyOn(RN, 'useWindowDimensions').mockReturnValue({ width: 1024, height: 1366, scale: 2, fontScale: 1 });
+    try {
+      const screen = renderHome([makeOnChain(), makeLds('lds-ipad', 0)]);
+      await waitFor(() => expect(screen.getByTestId('HomeWalletList')).toBeTruthy());
+      // FContainer: 6.3% of the height (min 44) at bottom 30 on iOS, so its top edge is about 116 above the bottom.
+      const barTop = Math.max(44, 1366 * 0.063) + 30;
+      expect(StyleSheet.flatten(screen.getByTestId('HomeWalletList').props.contentContainerStyle).paddingBottom).toBeGreaterThan(barTop);
+    } finally {
+      dims.mockRestore();
+    }
+  });
+
   it('lists no discontinued row without an LDS wallet', async () => {
     mockIsConnected.mockReturnValue(true);
     const screen = renderHome([makeOnChain(), makeSpark('spark-no-lds', 1)]);
