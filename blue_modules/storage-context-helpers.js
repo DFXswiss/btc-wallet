@@ -49,9 +49,12 @@ const refillCaches = (target, captured) => {
     const txs = target[txsKey];
     if (!isObject(txs) || Array.isArray(txs)) continue;
     for (const { index, txs: cachedTxs, balance } of entries) {
-      // Only an index that is missing now is put back: whatever is present was written by
-      // this or another writer after the snapshot and is never replaced.
-      if (Object.prototype.hasOwnProperty.call(txs, index)) continue;
+      if (cachedTxs.length === 0) continue;
+      // An index counts as dropped when it is missing or empty now: fetchTransactions sets every
+      // index to `[]` before its first await, so a rejected fetch leaves the dropped entry as
+      // `[]`. A non-empty entry was written after the snapshot and is never replaced.
+      const current = txs[index];
+      if (current !== undefined && !(Array.isArray(current) && current.length === 0)) continue;
       txs[index] = cachedTxs.slice();
       // The old balance goes back with its old transactions, so the next fetchBalance sees
       // the change again and drops and refetches this address.
@@ -62,9 +65,9 @@ const refillCaches = (target, captured) => {
 
 /**
  * Captures the transaction caches an HD wallet's fetchBalance may drop, and returns a function
- * that puts back the cache entries that are still missing, each with the balance entry it was
- * cached with. It never replaces or removes data that is present when it runs, so a refresh or
- * a writer that ran in between is kept. A watch-only wallet keeps these caches in its
+ * that puts back the cache entries that are missing or empty, each with the balance entry it was
+ * cached with. It never replaces a non-empty entry or any other field, so a refresh or a writer
+ * that ran in between is kept. A watch-only wallet keeps these caches in its
  * _hdWalletInstance, which is covered as well.
  */
 export const snapshotWalletRefreshState = wallet => {

@@ -198,7 +198,7 @@ export const BlueStorageProvider = ({ children }) => {
     // when it is older than 40 s (restarting cannot repair a wallet whose server is gone), and
     // the Electrum settings show it as "Last Connection". When every wallet fails, nothing is
     // saved or stamped, as before. For a wallet that fails, the transaction caches its
-    // fetchBalance dropped and that are still missing are put back with their old balances,
+    // fetchBalance dropped and that are still missing or empty are put back with their old balances,
     // so the save does not persist new balances next to an emptied cache.
     let anySucceeded = false;
     try {

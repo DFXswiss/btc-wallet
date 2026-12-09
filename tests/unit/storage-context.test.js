@@ -738,7 +738,11 @@ describe('BlueStorageProvider', () => {
       delete hd._txs_by_external_index[0];
       hd._balances_by_external_index[0] = { c: 2000, u: 0 };
     });
-    hd.fetchTransactions = jest.fn().mockRejectedValue(new Error('electrum timeout'));
+    // What AbstractHDElectrumWallet.fetchTransactions does before its first await, then a network failure.
+    hd.fetchTransactions = jest.fn(async () => {
+      hd._txs_by_external_index[0] = hd._txs_by_external_index[0] || [];
+      throw new Error('electrum timeout');
+    });
     const other = makeWallet();
     BlueApp.wallets = [hd, other];
     await renderProvider();
@@ -811,7 +815,11 @@ describe('BlueStorageProvider', () => {
     BlueApp.wallets = [wallet];
     await renderProvider();
     BlueApp.fetchWalletBalances.mockImplementation(async index => BlueApp.wallets[index].fetchBalance());
-    BlueApp.fetchWalletTransactions.mockRejectedValue(new Error('electrum timeout'));
+    BlueApp.fetchWalletTransactions.mockImplementation(async index => {
+      const w = BlueApp.wallets[index];
+      w._txs_by_external_index[0] = w._txs_by_external_index[0] || [];
+      throw new Error('electrum timeout');
+    });
     BlueApp.saveToDisk.mockClear();
 
     await act(async () => {
