@@ -146,7 +146,7 @@ This area covers Lightning wallet types in the app: self-custodial Spark, custod
 
 **Behavior.** The only live navigate to AddLightning is Settings > `"CHF Taproot Wallet"` when no CHF taproot wallet exists yet, and only when feature flag `ldsDEV` (LDS DEV API) is on. With lightning.space, the screen walks the account's Lightning wallets: a BTC wallet with admin URL becomes `LightningLdsWallet` when asset is BTC; a matching asset becomes `TaprootLdsWallet` labelled with the asset display name. Taproot asset enum: BTC, CHF, USD, EUR (value `EUC`). Taproot balance is shown in local currency; wallet ID is the lnbits wallet id. lightning.space discontinued its service: its wallets are never the Lightning wallet (L-02), and home Add creates Spark only. LDS wallets store LNDHub admin credentials, `lnAddress`, ownership proof and invoice URL; they support LNURL-pay min/max, Boltcards, and POS mode controls on Wallet Details when the POS flag is on. Export shows the LNDHub URL (including admin key) via generic WalletExport. Errors show Alert `"Something went wrong"` with the message; Custom validation failure shows `"Invalid input"`.
 
-**Not supported.** Creating a plain generic LNDHub wallet from this screen for everyday BTC Lightning (home Add prefers Spark when no lightning.space account). DFX.swiss provider is not available yet.
+**Not supported.** Creating a plain generic LNDHub wallet from this screen for everyday BTC Lightning (home Add creates Spark only). DFX.swiss provider is not available yet.
 
 **Depends on.** Feature flag `ldsDEV` for the CHF Taproot entry; lightning.space account APIs for the default provider; on-chain key for ownership sign-in/up.
 

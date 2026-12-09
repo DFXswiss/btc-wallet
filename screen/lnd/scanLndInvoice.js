@@ -26,7 +26,7 @@ import { isFreeDomain, isInternalDomain } from '../../helpers/freeLightningDomai
 import { getLightningWallet, isRetiredLdsWallet, walletWaivesDomainFees } from '../../helpers/lightning-wallet';
 const currency = require('../../blue_modules/currency');
 
-/** LNDHub (custodian / LDS) waives fees for listed domains. Spark does not. */
+/** Only a custom LNDHub wallet waives fees for listed domains. Spark and lightning.space wallets do not. */
 const ScanLndInvoice = () => {
   const { wallets } = useContext(BlueStorageContext);
   const { colors } = useTheme();
