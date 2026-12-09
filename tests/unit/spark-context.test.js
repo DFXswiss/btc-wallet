@@ -2382,6 +2382,29 @@ describe('SparkContextProvider after a change of the LNURL domain', () => {
     errorSpy.mockRestore();
   });
 
+  it('keeps the old name in the saved wallet, so a restart still registers it first', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockConnect.mockRejectedValueOnce(new Error('offline'));
+    const existing = storedWallet('restart-pk', OLD_ADDRESS);
+    const first = renderWith([hdWallet, existing]);
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, undefined);
+    first.unmount();
+
+    // The app restarts with the wallet as it was saved; the SDK cache on the new domain is empty.
+    const reloaded = stubSparkMethods(SparkWallet.fromJson(JSON.stringify(existing)));
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    renderWith([hdWallet, reloaded]);
+    await emitSynced();
+
+    await waitFor(() => assert.strictEqual(reloaded.lnAddress, `${OLD_NAME}@new.example`));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls[0][0]).toEqual({ username: OLD_NAME });
+    assert.strictEqual(reloaded.movedLnAddressName, undefined);
+    alert.mockRestore();
+    errorSpy.mockRestore();
+  });
+
   it('drops a stored address of the old domain in a refresh whose first fetch fails, and registers under its name later', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockSdk.getLightningAddress.mockResolvedValue(undefined);
