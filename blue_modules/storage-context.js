@@ -199,7 +199,8 @@ export const BlueStorageProvider = ({ children }) => {
     // the Electrum settings show it as "Last Connection". When every wallet fails, nothing is
     // saved or stamped, as before. For a wallet that fails, the transaction caches its
     // fetchBalance dropped and that are still missing or empty are put back with their old balances,
-    // so the save does not persist new balances next to an emptied cache.
+    // so the save does not persist new balances next to an emptied cache; they are marked and
+    // refetched on the next refresh (see snapshotWalletRefreshState).
     let anySucceeded = false;
     try {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.ALL);
@@ -209,7 +210,7 @@ export const BlueStorageProvider = ({ children }) => {
 
       const results = await Promise.allSettled(
         BlueApp.wallets.map(async wallet => {
-          const restore = snapshotWalletRefreshState(wallet);
+          const refresh = snapshotWalletRefreshState(wallet);
           try {
             await wallet.fetchBalance();
             await wallet.fetchTransactions();
@@ -220,9 +221,10 @@ export const BlueStorageProvider = ({ children }) => {
               await wallet.fetchUserInvoices();
             }
           } catch (err) {
-            restore();
+            refresh.restore();
             throw err;
           }
+          refresh.done();
         }),
       );
       results.forEach((result, index) => {
@@ -244,7 +246,7 @@ export const BlueStorageProvider = ({ children }) => {
   const fetchAndSaveWalletTransactions = async walletID => {
     const index = wallets.findIndex(wallet => wallet.getID() === walletID);
     let noErr = true;
-    let restore = null;
+    let refresh = null;
     try {
       // 5sec debounce:
       setWalletTransactionUpdateStatus(walletID);
@@ -254,13 +256,14 @@ export const BlueStorageProvider = ({ children }) => {
       _lastTimeTriedToRefetchWallet[walletID] = +new Date();
 
       await BlueElectrum.waitTillConnected();
-      if (BlueApp.wallets[index]) restore = snapshotWalletRefreshState(BlueApp.wallets[index]);
+      if (BlueApp.wallets[index]) refresh = snapshotWalletRefreshState(BlueApp.wallets[index]);
       await fetchWalletBalances(index);
       await fetchWalletTransactions(index);
+      if (refresh) refresh.done();
     } catch (err) {
       noErr = false;
       // Not saved here, but a later save must not persist the caches fetchBalance dropped.
-      if (restore) restore();
+      if (refresh) refresh.restore();
       console.warn(`fetchAndSaveWalletTransactions: wallet index ${index} failed, retrying on next refresh`, err);
     } finally {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.NONE);

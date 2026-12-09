@@ -43,39 +43,79 @@ const captureCaches = target => {
   return captured;
 };
 
+// Returns the refilled indexes per cache, e.g. { _txs_by_external_index: ['0'] }.
 const refillCaches = (target, captured) => {
-  if (!captured) return;
+  const refilled = {};
+  if (!captured) return refilled;
   for (const { txsKey, balancesKey, entries } of captured) {
     const txs = target[txsKey];
     if (!isObject(txs) || Array.isArray(txs)) continue;
     for (const { index, txs: cachedTxs, balance } of entries) {
       if (cachedTxs.length === 0) continue;
-      // An index counts as dropped when it is missing or empty now: fetchTransactions sets every
-      // index to `[]` before its first await, so a rejected fetch leaves the dropped entry as
-      // `[]`. A non-empty entry was written after the snapshot and is never replaced.
+      // An index counts as dropped when it is missing or empty now: fetchTransactions sets a
+      // missing index to `[]` before its first await, so a rejected fetch leaves the dropped
+      // entry as `[]`. A non-empty entry was written after the snapshot and is never replaced.
       const current = txs[index];
       if (current !== undefined && !(Array.isArray(current) && current.length === 0)) continue;
       txs[index] = cachedTxs.slice();
-      // The old balance goes back with its old transactions, so the next fetchBalance sees
-      // the change again and drops and refetches this address.
+      // The old balance goes back with its old transactions, so a save stays paired.
       if (balance !== undefined && isObject(target[balancesKey])) target[balancesKey][index] = balance;
+      (refilled[txsKey] = refilled[txsKey] || []).push(index);
     }
+  }
+  return refilled;
+};
+
+// A refilled index must be refetched even when the chain balance later equals the old balance
+// again, which fetchBalance alone would not notice. The refilled indexes are therefore marked on
+// the wallet (a plain field, so the mark is saved and loaded with it) and dropped again at the
+// start of the next refresh, until a refresh of that wallet succeeds.
+const MARK_OWN = '_refetchTxIndexes';
+const MARK_HD = '_refetchHdTxIndexes';
+
+const dropMarked = (target, marks) => {
+  if (!isObject(target) || !isObject(marks)) return;
+  for (const txsKey of Object.keys(marks)) {
+    const txs = target[txsKey];
+    if (!isObject(txs) || Array.isArray(txs) || !Array.isArray(marks[txsKey])) continue;
+    for (const index of marks[txsKey]) delete txs[index];
+  }
+};
+
+const setMark = (wallet, key, refilled) => {
+  if (Object.keys(refilled).length > 0) {
+    wallet[key] = refilled;
+  } else {
+    delete wallet[key];
   }
 };
 
 /**
- * Captures the transaction caches an HD wallet's fetchBalance may drop, and returns a function
- * that puts back the cache entries that are missing or empty, each with the balance entry it was
- * cached with. It never replaces a non-empty entry or any other field, so a refresh or a writer
- * that ran in between is kept. A watch-only wallet keeps these caches in its
+ * Starts the refresh of one wallet. It captures the transaction caches an HD wallet's
+ * fetchBalance may drop, then drops the entries marked by an earlier failed refresh so that
+ * fetchTransactions refetches them. A watch-only wallet keeps these caches in its
  * _hdWalletInstance, which is covered as well.
+ *
+ * restore(): call when the refresh failed. Puts back the cache entries that are missing or
+ * empty, each with the balance entry it was cached with, and marks them for refetching. It never
+ * replaces a non-empty entry or any other field, so a refresh or a writer that ran in between is
+ * kept.
+ * done(): call when the refresh succeeded. Clears the marks.
  */
 export const snapshotWalletRefreshState = wallet => {
   const own = captureCaches(wallet);
   const hdInstance = isObject(wallet._hdWalletInstance) ? wallet._hdWalletInstance : null;
   const nested = captureCaches(hdInstance);
-  return () => {
-    refillCaches(wallet, own);
-    if (hdInstance && wallet._hdWalletInstance === hdInstance) refillCaches(hdInstance, nested);
+  dropMarked(wallet, wallet[MARK_OWN]);
+  if (hdInstance) dropMarked(hdInstance, wallet[MARK_HD]);
+  return {
+    restore: () => {
+      setMark(wallet, MARK_OWN, refillCaches(wallet, own));
+      if (hdInstance && wallet._hdWalletInstance === hdInstance) setMark(wallet, MARK_HD, refillCaches(hdInstance, nested));
+    },
+    done: () => {
+      delete wallet[MARK_OWN];
+      delete wallet[MARK_HD];
+    },
   };
 };

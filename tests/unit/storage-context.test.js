@@ -257,7 +257,7 @@ describe('snapshotWalletRefreshState', () => {
       _balances_by_internal_index: { 1: { c: 5, u: 0 } },
     };
     const wallet = { _hdWalletInstance: instance };
-    const restore = snapshotWalletRefreshState(wallet);
+    const { restore } = snapshotWalletRefreshState(wallet);
 
     delete instance._txs_by_internal_index[1];
     instance._balances_by_internal_index[1] = { c: 9, u: 0 };
@@ -276,7 +276,7 @@ describe('snapshotWalletRefreshState', () => {
       user_invoices_raw: [{ id: 1 }],
       balance: 1,
     };
-    const restore = snapshotWalletRefreshState(wallet);
+    const { restore } = snapshotWalletRefreshState(wallet);
 
     // a concurrent refresh refilled the entry and a new invoice was added
     wallet._txs_by_external_index[0] = [newTx];
@@ -748,7 +748,10 @@ describe('BlueStorageProvider', () => {
     await renderProvider();
     let atSave;
     BlueApp.saveToDisk.mockReset().mockImplementation(async () => {
-      atSave = { txs: hd._txs_by_external_index, balances: hd._balances_by_external_index };
+      atSave = {
+        txs: JSON.parse(JSON.stringify(hd._txs_by_external_index)),
+        balances: JSON.parse(JSON.stringify(hd._balances_by_external_index)),
+      };
       return true;
     });
 
@@ -761,6 +764,32 @@ describe('BlueStorageProvider', () => {
     expect(BlueApp.saveToDisk).toHaveBeenCalledTimes(1);
     expect(atSave.txs).toEqual({ 0: [cachedTx] });
     expect(atSave.balances).toEqual({ 0: { c: 1000, u: 0 } });
+
+    // Follow-up refreshes: the chain balance is back at exactly the old value, so fetchBalance
+    // drops nothing, and fetchTransactions, as the real one, requests only an empty index (the
+    // refilled cache is confirmed-only). The refilled address must still be fetched again once.
+    const receiveAndSweep = { txid: 'receive-and-sweep', confirmations: 10 };
+    const requested = [];
+    hd.fetchBalance = jest.fn(async () => {});
+    hd.fetchTransactions = jest.fn(async () => {
+      const current = hd._txs_by_external_index[0] || [];
+      if (current.length === 0) {
+        requested.push(0);
+        hd._txs_by_external_index[0] = [cachedTx, receiveAndSweep];
+      }
+    });
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+    expect(requested).toEqual([0]);
+    expect(hd._txs_by_external_index[0]).toEqual([cachedTx, receiveAndSweep]);
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+    expect(requested).toEqual([0]);
+    expect(hd._txs_by_external_index[0]).toEqual([cachedTx, receiveAndSweep]);
   });
 
   it('joins a refresh that is already running instead of starting a second chain', async () => {
