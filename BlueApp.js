@@ -735,14 +735,22 @@ class AppStorage {
         }
       }
     } else {
+      // Each wallet is fetched on its own: a failing wallet is logged and skipped so the
+      // wallets after it are still fetched and the caller still saves them.
+      let walletIndex = 0;
       for (const wallet of this.wallets) {
-        await wallet.fetchTransactions();
-        if (wallet.fetchPendingTransactions) {
-          await wallet.fetchPendingTransactions();
+        try {
+          await wallet.fetchTransactions();
+          if (wallet.fetchPendingTransactions) {
+            await wallet.fetchPendingTransactions();
+          }
+          if (wallet.fetchUserInvoices) {
+            await wallet.fetchUserInvoices();
+          }
+        } catch (error) {
+          console.warn(`fetchWalletTransactions: wallet index ${walletIndex} failed`, error);
         }
-        if (wallet.fetchUserInvoices) {
-          await wallet.fetchUserInvoices();
-        }
+        walletIndex++;
       }
     }
   };
