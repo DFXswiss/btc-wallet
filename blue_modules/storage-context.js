@@ -11,7 +11,7 @@ const BlueApp = require('../BlueApp');
 const BlueElectrum = require('./BlueElectrum');
 const currency = require('../blue_modules/currency');
 const A = require('../blue_modules/analytics');
-const { rollbackWalletIfSaveFailed, snapshotWalletRefreshState } = require('./storage-context-helpers');
+const { rollbackWalletIfSaveFailed, snapshotWalletRefreshState, runWalletExclusive } = require('./storage-context-helpers');
 
 const _lastTimeTriedToRefetchWallet = {}; // hashmap of timestamps we _started_ refetching some wallet
 
@@ -209,23 +209,25 @@ export const BlueStorageProvider = ({ children }) => {
       await fetchSenderPaymentCodes();
 
       const results = await Promise.allSettled(
-        BlueApp.wallets.map(async wallet => {
-          const refresh = snapshotWalletRefreshState(wallet);
-          try {
-            await wallet.fetchBalance();
-            await wallet.fetchTransactions();
-            if (wallet.fetchPendingTransactions) {
-              await wallet.fetchPendingTransactions();
+        BlueApp.wallets.map(wallet =>
+          runWalletExclusive(wallet, async () => {
+            const refresh = snapshotWalletRefreshState(wallet);
+            try {
+              await wallet.fetchBalance();
+              await wallet.fetchTransactions();
+              if (wallet.fetchPendingTransactions) {
+                await wallet.fetchPendingTransactions();
+              }
+              if (wallet.fetchUserInvoices) {
+                await wallet.fetchUserInvoices();
+              }
+            } catch (err) {
+              refresh.restore();
+              throw err;
             }
-            if (wallet.fetchUserInvoices) {
-              await wallet.fetchUserInvoices();
-            }
-          } catch (err) {
-            refresh.restore();
-            throw err;
-          }
-          refresh.done();
-        }),
+            refresh.done();
+          }),
+        ),
       );
       results.forEach((result, index) => {
         if (result.status === 'rejected') {
@@ -246,7 +248,6 @@ export const BlueStorageProvider = ({ children }) => {
   const fetchAndSaveWalletTransactions = async walletID => {
     const index = wallets.findIndex(wallet => wallet.getID() === walletID);
     let noErr = true;
-    let refresh = null;
     try {
       // 5sec debounce:
       setWalletTransactionUpdateStatus(walletID);
@@ -256,14 +257,22 @@ export const BlueStorageProvider = ({ children }) => {
       _lastTimeTriedToRefetchWallet[walletID] = +new Date();
 
       await BlueElectrum.waitTillConnected();
-      if (BlueApp.wallets[index]) refresh = snapshotWalletRefreshState(BlueApp.wallets[index]);
-      await fetchWalletBalances(index);
-      await fetchWalletTransactions(index);
-      if (refresh) refresh.done();
+      const target = BlueApp.wallets[index];
+      const chain = async () => {
+        const refresh = target ? snapshotWalletRefreshState(target) : null;
+        try {
+          await fetchWalletBalances(index);
+          await fetchWalletTransactions(index);
+        } catch (err) {
+          // Not saved here, but a later save must not persist the caches fetchBalance dropped.
+          if (refresh) refresh.restore();
+          throw err;
+        }
+        if (refresh) refresh.done();
+      };
+      await (target ? runWalletExclusive(target, chain) : chain());
     } catch (err) {
       noErr = false;
-      // Not saved here, but a later save must not persist the caches fetchBalance dropped.
-      if (refresh) refresh.restore();
       console.warn(`fetchAndSaveWalletTransactions: wallet index ${index} failed, retrying on next refresh`, err);
     } finally {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.NONE);

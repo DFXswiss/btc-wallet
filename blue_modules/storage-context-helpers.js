@@ -69,12 +69,14 @@ const refillCaches = (target, captured) => {
 // A refilled index must be refetched even when the chain balance later equals the old balance
 // again, which fetchBalance alone would not notice. The refilled indexes are therefore marked on
 // the wallet (a plain field, so the mark is saved and loaded with it) and dropped again at the
-// start of the next refresh. An index leaves the mark only when a refresh that dropped it
-// itself succeeded, i.e. refetched it; refreshes of the same wallet may overlap.
+// start of the next refresh. Refresh chains of one wallet never overlap (runWalletExclusive), so a
+// chain that dropped the marked indexes and then succeeded has requested them in its
+// fetchTransactions, and only such a chain removes them from the mark.
 const MARK_OWN = '_refetchTxIndexes';
 const MARK_HD = '_refetchHdTxIndexes';
 
-// Drops the marked entries that are present and returns those indexes per cache.
+// Drops the marked entries and returns the marked indexes per cache; all of them are absent
+// afterwards, so the following fetchTransactions requests each of them.
 const dropMarked = (target, marks) => {
   const dropped = {};
   if (!isObject(target) || !isObject(marks)) return dropped;
@@ -82,7 +84,6 @@ const dropMarked = (target, marks) => {
     const txs = target[txsKey];
     if (!isObject(txs) || Array.isArray(txs) || !Array.isArray(marks[txsKey])) continue;
     for (const index of marks[txsKey]) {
-      if (!Object.prototype.hasOwnProperty.call(txs, index)) continue;
       delete txs[index];
       (dropped[txsKey] = dropped[txsKey] || []).push(index);
     }
@@ -110,28 +111,6 @@ const addToMark = (wallet, key, indexes) => {
   writeMark(wallet, key, mark);
 };
 
-// Of the indexes this call dropped, those whose entry was really refetched. fetchTransactions
-// replaces every transaction of a requested address with a new object, while a refill by an
-// overlapping refresh puts the captured objects back; an entry that still holds one of the
-// captured objects was not refetched.
-const refetchedIndexes = (target, captured, dropped) => {
-  const refetched = {};
-  if (!isObject(target) || !captured) return refetched;
-  for (const { txsKey, entries } of captured) {
-    if (!Array.isArray(dropped[txsKey])) continue;
-    const txs = target[txsKey];
-    if (!isObject(txs) || Array.isArray(txs)) continue;
-    for (const index of dropped[txsKey]) {
-      const current = txs[index];
-      if (!Array.isArray(current)) continue;
-      const entry = entries.find(e => e.index === index);
-      if (entry && current.some(tx => entry.txs.includes(tx))) continue;
-      (refetched[txsKey] = refetched[txsKey] || []).push(index);
-    }
-  }
-  return refetched;
-};
-
 // Removes only the given indexes from the mark.
 const removeFromMark = (wallet, key, indexes) => {
   if (!isObject(wallet[key])) return;
@@ -153,7 +132,10 @@ const removeFromMark = (wallet, key, indexes) => {
  * empty, each with the balance entry it was cached with, and adds them to the mark. It never
  * replaces a non-empty entry or any other field, and never removes an index from the mark.
  * done(): call when the refresh succeeded. Removes from the mark only the indexes this call
- * dropped and whose entry was refetched since; an overlapping refresh may have refilled one.
+ * dropped, which its fetchTransactions requested.
+ *
+ * Call it inside runWalletExclusive, so that no other refresh chain of the wallet runs between
+ * the snapshot and restore() / done().
  */
 export const snapshotWalletRefreshState = wallet => {
   const own = captureCaches(wallet);
@@ -167,10 +149,28 @@ export const snapshotWalletRefreshState = wallet => {
       if (hdInstance && wallet._hdWalletInstance === hdInstance) addToMark(wallet, MARK_HD, refillCaches(hdInstance, nested));
     },
     done: () => {
-      removeFromMark(wallet, MARK_OWN, refetchedIndexes(wallet, own, droppedOwn));
-      if (hdInstance && wallet._hdWalletInstance === hdInstance) {
-        removeFromMark(wallet, MARK_HD, refetchedIndexes(hdInstance, nested, droppedHd));
-      }
+      removeFromMark(wallet, MARK_OWN, droppedOwn);
+      if (hdInstance && wallet._hdWalletInstance === hdInstance) removeFromMark(wallet, MARK_HD, droppedHd);
     },
   };
+};
+
+const walletChains = new WeakMap();
+
+/**
+ * Runs fn after every refresh chain of the same wallet that was started before it has settled,
+ * so two chains never interleave on one wallet object. Returns fn's result.
+ */
+export const runWalletExclusive = (wallet, fn) => {
+  const previous = walletChains.get(wallet) || Promise.resolve();
+  const run = previous.then(() => fn());
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  walletChains.set(wallet, settled);
+  settled.then(() => {
+    if (walletChains.get(wallet) === settled) walletChains.delete(wallet);
+  });
+  return run;
 };

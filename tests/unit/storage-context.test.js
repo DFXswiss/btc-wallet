@@ -3,7 +3,11 @@ const { Alert, Text } = require('react-native');
 const { act, render, waitFor } = require('@testing-library/react-native');
 const AsyncStorage = require('@react-native-async-storage/async-storage');
 const haptic = require('react-native-haptic-feedback');
-const { rollbackWalletIfSaveFailed, snapshotWalletRefreshState } = require('../../blue_modules/storage-context-helpers');
+const {
+  rollbackWalletIfSaveFailed,
+  snapshotWalletRefreshState,
+  runWalletExclusive,
+} = require('../../blue_modules/storage-context-helpers');
 
 // storage-context.js requires BlueApp and calls getWallets / isHandoffEnabled / …
 // on mount. Under Jest those methods are not functions on the required module
@@ -267,57 +271,56 @@ describe('snapshotWalletRefreshState', () => {
     expect(instance._balances_by_internal_index).toEqual({ 1: { c: 5, u: 0 } });
   });
 
-  it('keeps the refetch mark when an overlapping refresh succeeds without refetching the marked index', () => {
+  it('drops a marked index at the start of a chain, keeps the mark when that chain fails and clears it when it succeeds', () => {
     const oldTx = { txid: 'old', confirmations: 10 };
     const wallet = {
-      _txs_by_external_index: { 0: [oldTx] },
+      _txs_by_external_index: { 0: [oldTx], 1: [{ txid: 'other' }] },
       _txs_by_internal_index: {},
       _balances_by_external_index: { 0: { c: 1, u: 0 } },
       _refetchTxIndexes: { _txs_by_external_index: ['0'] },
     };
 
-    // 1. chain A starts and drops the marked index
-    const chainA = snapshotWalletRefreshState(wallet);
-    expect(wallet._txs_by_external_index).toEqual({});
-    // chain B (e.g. fetchAndSaveWalletTransactions) starts while A runs
-    const chainB = snapshotWalletRefreshState(wallet);
-    // 2. chain A fails and refills the old transactions
-    chainA.restore();
-    expect(wallet._txs_by_external_index[0]).toEqual([oldTx]);
-    // 3. chain B's fetchTransactions sees a confirmed-only list and does not request the address
-    // 4. chain B succeeds
-    chainB.done();
-    expect(wallet._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
-
-    // a chain whose restore refilled nothing never removes the mark
+    // a failing chain drops the marked index, refills it and keeps the mark
     snapshotWalletRefreshState(wallet).restore();
+    expect(wallet._txs_by_external_index[0]).toEqual([oldTx]);
     expect(wallet._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
 
-    // the next refresh drops the index again, refetches it and only then clears the mark
-    const chainC = snapshotWalletRefreshState(wallet);
+    // a succeeding chain drops the index (so its fetchTransactions requests it) and clears only that mark
+    const chain = snapshotWalletRefreshState(wallet);
     expect(wallet._txs_by_external_index[0]).toBeUndefined();
+    expect(wallet._txs_by_external_index[1]).toEqual([{ txid: 'other' }]);
     wallet._txs_by_external_index[0] = [{ ...oldTx }];
-    chainC.done();
+    chain.done();
     expect(wallet).not.toHaveProperty('_refetchTxIndexes');
   });
 
-  it('keeps the refetch mark when an earlier chain refills the index after this chain dropped it', () => {
-    const oldTx = { txid: 'old', confirmations: 10 };
-    const wallet = {
-      _txs_by_external_index: { 0: [oldTx] },
-      _txs_by_internal_index: {},
-      _balances_by_external_index: { 0: { c: 1, u: 0 } },
-    };
-    // chain A starts before the index is marked
-    const chainA = snapshotWalletRefreshState(wallet);
-    // another failed chain left the index marked
-    wallet._refetchTxIndexes = { _txs_by_external_index: ['0'] };
-    // chain B drops it, then chain A fails and refills it before B's fetchTransactions
-    const chainB = snapshotWalletRefreshState(wallet);
-    expect(wallet._txs_by_external_index[0]).toBeUndefined();
-    chainA.restore();
-    chainB.done();
-    expect(wallet._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
+  it('runWalletExclusive starts a chain of a wallet only after the earlier chain of that wallet settled', async () => {
+    const wallet = {};
+    const other = {};
+    const order = [];
+    let failFirst;
+    const first = runWalletExclusive(
+      wallet,
+      () =>
+        new Promise((resolve, reject) => {
+          order.push('first:start');
+          failFirst = reject;
+        }),
+    );
+    const second = runWalletExclusive(wallet, async () => {
+      order.push('second:start');
+      return 'second';
+    });
+    const unrelated = runWalletExclusive(other, async () => {
+      order.push('other:start');
+    });
+    await unrelated;
+    expect(order).toEqual(['first:start', 'other:start']);
+
+    failFirst(new Error('electrum timeout'));
+    await expect(first).rejects.toThrow('electrum timeout');
+    await expect(second).resolves.toBe('second');
+    expect(order).toEqual(['first:start', 'other:start', 'second:start']);
   });
 
   it('never replaces what another writer put in after the snapshot', () => {
@@ -844,6 +847,63 @@ describe('BlueStorageProvider', () => {
     });
     expect(requested).toEqual([0]);
     expect(hd._txs_by_external_index[0]).toEqual([cachedTx, receiveAndSweep]);
+  });
+
+  it('runs fetchAndSaveWalletTransactions for a wallet only after its running refresh chain failed and refilled, then refetches the marked index', async () => {
+    const oldTx = { txid: 'old', confirmations: 10 };
+    const newTx = { txid: 'receive-and-sweep', confirmations: 10 };
+    const hd = makeWallet({
+      _txs_by_external_index: { 0: [oldTx] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 1, u: 0 } },
+      _refetchTxIndexes: { _txs_by_external_index: ['0'] },
+    });
+    let failHistory;
+    // chain A: the real fetchTransactions writes [] for the dropped index, then awaits Electrum
+    hd.fetchTransactions = jest.fn(() => {
+      hd._txs_by_external_index[0] = hd._txs_by_external_index[0] || [];
+      return new Promise((resolve, reject) => {
+        failHistory = reject;
+      });
+    });
+    const other = makeWallet();
+    BlueApp.wallets = [hd, other];
+    await renderProvider();
+    const requested = [];
+    BlueApp.fetchWalletBalances.mockImplementation(async index => BlueApp.wallets[index].fetchBalance());
+    // chain B: like the real fetchTransactions, it requests the address only when its entry is empty
+    BlueApp.fetchWalletTransactions.mockImplementation(async index => {
+      const w = BlueApp.wallets[index];
+      if (!(w._txs_by_external_index[0] || []).length) {
+        requested.push(0);
+        w._txs_by_external_index[0] = [{ ...oldTx }, { ...newTx }];
+      }
+    });
+
+    let refreshA;
+    let fetchB;
+    await act(async () => {
+      refreshA = latestCtx.refreshAllWalletTransactions();
+    });
+    await waitFor(() => expect(hd.fetchTransactions).toHaveBeenCalled());
+    expect(hd._txs_by_external_index[0]).toEqual([]);
+    await act(async () => {
+      fetchB = latestCtx.fetchAndSaveWalletTransactions(hd.getID());
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(BlueApp.fetchWalletBalances).not.toHaveBeenCalled();
+
+    await act(async () => {
+      failHistory(new Error('electrum timeout'));
+      await refreshA;
+      await fetchB;
+    });
+
+    expect(BlueApp.fetchWalletBalances).toHaveBeenCalledTimes(1);
+    expect(requested).toEqual([0]);
+    expect(hd._txs_by_external_index[0]).toEqual([oldTx, newTx]);
+    expect(hd).not.toHaveProperty('_refetchTxIndexes');
   });
 
   it('joins a refresh that is already running instead of starting a second chain', async () => {
