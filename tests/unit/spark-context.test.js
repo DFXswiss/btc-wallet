@@ -2405,6 +2405,49 @@ describe('SparkContextProvider after a change of the LNURL domain', () => {
     errorSpy.mockRestore();
   });
 
+  it('saves the old name the SDK still caches on a wallet created without a sync, so a restart registers it first', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSync.mockRejectedValueOnce(new Error('offline'));
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    const first = renderWith([hdWallet]);
+    await waitFor(() => assert.ok(latestCtx));
+    let created;
+    await act(async () => {
+      created = await latestCtx.createSparkWallet();
+    });
+    assert.ok(created);
+    assert.strictEqual(created.lnAddress, undefined);
+    expect(mockSdk.registerLightningAddress).not.toHaveBeenCalled();
+    first.unmount();
+
+    // On the next start the SDK recovery on the new domain has emptied its cache.
+    const reloaded = stubSparkMethods(SparkWallet.fromJson(JSON.stringify(created)));
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    renderWith([hdWallet, reloaded]);
+    await emitSynced();
+
+    await waitFor(() => assert.strictEqual(reloaded.lnAddress, `${OLD_NAME}@new.example`));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls[0][0]).toEqual({ username: OLD_NAME });
+    alert.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('saves the old name the SDK still caches before a refresh registers, so a failed registration keeps it', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    mockSdk.checkLightningAddressAvailable.mockRejectedValue(new Error('server down'));
+    const existing = storedWallet('cache-only-pk', undefined);
+    renderWith([hdWallet, existing]);
+    await emitSynced();
+    await waitFor(() => expect(mockSdk.checkLightningAddressAvailable).toHaveBeenCalled());
+
+    assert.strictEqual(existing.lnAddress, undefined);
+    assert.strictEqual(existing.movedLnAddressName, OLD_NAME);
+    expect(saveToDisk).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('drops a stored address of the old domain in a refresh whose first fetch fails, and registers under its name later', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockSdk.getLightningAddress.mockResolvedValue(undefined);
