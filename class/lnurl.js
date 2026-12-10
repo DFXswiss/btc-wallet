@@ -231,10 +231,10 @@ export default class Lnurl {
     const address = Lnurl.isLightningAddress(this._lnurl) ? this._lnurl.replace('mailto:', '').toLowerCase() : undefined;
     const domain = parse(url).hostname;
     if (!domain) throw new Error('Invalid LNURL domain');
-    // Our own address server publishes the receiver's Spark address so a Spark wallet can
+    // A trusted address server may publish the receiver's Spark address so a Spark wallet can
     // transfer directly instead of paying an invoice; only honoured when both the request and
-    // the response that answered it went to one of our own domains over TLS. A response whose
-    // origin is unknown is not trusted, the payment then takes the invoice path.
+    // the response that answered it went to a domain of trustsSparkAddress over TLS. A response
+    // whose origin is unknown is not trusted, the payment then takes the invoice path.
     const isTrustedSource = source => {
       if (!source) return false;
       const { protocol, hostname } = parse(source);

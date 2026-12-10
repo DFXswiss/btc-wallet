@@ -423,6 +423,35 @@ describe('LNDReceive with SparkWallet', () => {
     assert.strictEqual(method.tag, 'SparkAddress');
   });
 
+  it('falls back to the Spark address on an open screen when the Lightning address is cleared', async () => {
+    const address = 'spark1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsy8n8c';
+    mockSdk.receivePayment.mockResolvedValue({ paymentRequest: address, fee: 0n });
+    const wallet = makeSparkReceiveWallet('spark-receive-cleared');
+    wallet.lnAddress = 'old@old.example';
+    const screen = renderReceive(wallet);
+    await waitFor(() => expect(screen.getByText('old@old.example')).toBeTruthy());
+    expect(mockSdk.receivePayment).not.toHaveBeenCalled();
+
+    wallet.lnAddress = undefined;
+    await act(async () => {
+      screen.rerender(
+        <BlueStorageContext.Provider
+          value={{
+            wallets: [wallet],
+            saveToDisk: jest.fn().mockResolvedValue(undefined),
+            setSelectedWallet: jest.fn(),
+            fetchAndSaveWalletTransactions: jest.fn(),
+          }}
+        >
+          <LNDReceive />
+        </BlueStorageContext.Provider>,
+      );
+    });
+
+    await waitFor(() => expect(screen.getByText(address)).toBeTruthy());
+    expect(screen.queryByText('old@old.example')).toBeNull();
+  });
+
   it('retries Spark address lookup when the app connection becomes ready', async () => {
     const wallet = makeSparkReceiveWallet('spark-receive-connect-later');
     const storage = {
