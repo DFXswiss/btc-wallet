@@ -906,6 +906,110 @@ describe('BlueStorageProvider', () => {
     expect(hd).not.toHaveProperty('_refetchTxIndexes');
   });
 
+  it('fetches the locked wallet in fetchAndSaveWalletTransactions when the wallets are reordered while it waits for the lock', async () => {
+    const oldTx = { txid: 'old', confirmations: 10 };
+    const hd = makeWallet({
+      _txs_by_external_index: { 0: [oldTx] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 1, u: 0 } },
+      _refetchTxIndexes: { _txs_by_external_index: ['0'] },
+    });
+    let failHistory;
+    hd.fetchTransactions = jest.fn(() => {
+      hd._txs_by_external_index[0] = hd._txs_by_external_index[0] || [];
+      return new Promise((resolve, reject) => {
+        failHistory = reject;
+      });
+    });
+    const other = makeWallet({
+      _txs_by_external_index: { 0: [{ txid: 'other' }] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 5, u: 0 } },
+    });
+    BlueApp.wallets = [hd, other];
+    await renderProvider();
+    const fetched = [];
+    BlueApp.fetchWalletBalances.mockImplementation(async index => {
+      fetched.push(BlueApp.wallets[index]);
+    });
+    BlueApp.fetchWalletTransactions.mockImplementation(async index => {
+      const w = BlueApp.wallets[index];
+      fetched.push(w);
+      if (!(w._txs_by_external_index[0] || []).length) w._txs_by_external_index[0] = [{ ...oldTx }];
+    });
+
+    let refreshA;
+    let fetchB;
+    await act(async () => {
+      refreshA = latestCtx.refreshAllWalletTransactions();
+    });
+    await waitFor(() => expect(hd.fetchTransactions).toHaveBeenCalled());
+    await act(async () => {
+      fetchB = latestCtx.fetchAndSaveWalletTransactions(hd.getID());
+      await Promise.resolve();
+    });
+    // reordered while fetchAndSaveWalletTransactions waits for hd's running chain
+    BlueApp.wallets = [other, hd];
+
+    await act(async () => {
+      failHistory(new Error('electrum timeout'));
+      await refreshA;
+      await fetchB;
+    });
+
+    expect(BlueApp.fetchWalletBalances).toHaveBeenCalledWith(1);
+    expect(BlueApp.fetchWalletTransactions).toHaveBeenCalledWith(1);
+    expect(fetched).toEqual([hd, hd]);
+    expect(hd._txs_by_external_index[0]).toEqual([{ ...oldTx }]);
+    expect(hd).not.toHaveProperty('_refetchTxIndexes');
+    expect(other._txs_by_external_index).toEqual({ 0: [{ txid: 'other' }] });
+    expect(other).not.toHaveProperty('_refetchTxIndexes');
+  });
+
+  it('skips fetchAndSaveWalletTransactions without touching the wallet when it was deleted while waiting for the lock', async () => {
+    const oldTx = { txid: 'old', confirmations: 10 };
+    const hd = makeWallet({
+      _txs_by_external_index: { 0: [oldTx] },
+      _txs_by_internal_index: {},
+      _balances_by_external_index: { 0: { c: 1, u: 0 } },
+      _refetchTxIndexes: { _txs_by_external_index: ['0'] },
+    });
+    let failHistory;
+    hd.fetchTransactions = jest.fn(() => {
+      hd._txs_by_external_index[0] = hd._txs_by_external_index[0] || [];
+      return new Promise((resolve, reject) => {
+        failHistory = reject;
+      });
+    });
+    const other = makeWallet();
+    BlueApp.wallets = [hd, other];
+    await renderProvider();
+
+    let refreshA;
+    let fetchB;
+    await act(async () => {
+      refreshA = latestCtx.refreshAllWalletTransactions();
+    });
+    await waitFor(() => expect(hd.fetchTransactions).toHaveBeenCalled());
+    await act(async () => {
+      fetchB = latestCtx.fetchAndSaveWalletTransactions(hd.getID());
+      await Promise.resolve();
+    });
+    BlueApp.wallets = [other];
+
+    await act(async () => {
+      failHistory(new Error('electrum timeout'));
+      await refreshA;
+      await fetchB;
+    });
+
+    expect(BlueApp.fetchWalletBalances).not.toHaveBeenCalled();
+    expect(BlueApp.fetchWalletTransactions).not.toHaveBeenCalled();
+    // chain A refilled and marked it; the skipped chain did not drop the entry or clear the mark
+    expect(hd._txs_by_external_index[0]).toEqual([oldTx]);
+    expect(hd._refetchTxIndexes).toEqual({ _txs_by_external_index: ['0'] });
+  });
+
   it('joins a refresh that is already running instead of starting a second chain', async () => {
     let releaseBalance;
     const wallet = makeWallet({

@@ -258,11 +258,22 @@ export const BlueStorageProvider = ({ children }) => {
 
       await BlueElectrum.waitTillConnected();
       const target = BlueApp.wallets[index];
+      // The fetch helpers take an index. The lock can wait for a whole refresh chain, during
+      // which the wallets can be reordered or deleted, so the index of the locked wallet is
+      // resolved again right before each call (each helper reads BlueApp.wallets[index] before
+      // its first await) and the chain fetches the same wallet it snapshotted.
+      const indexOfTarget = () => {
+        if (!target) return index;
+        const current = BlueApp.wallets.indexOf(target);
+        if (current === -1) throw new Error('wallet was removed during the refresh');
+        return current;
+      };
       const chain = async () => {
+        if (target && !BlueApp.wallets.includes(target)) return; // removed while waiting for the lock
         const refresh = target ? snapshotWalletRefreshState(target) : null;
         try {
-          await fetchWalletBalances(index);
-          await fetchWalletTransactions(index);
+          await fetchWalletBalances(indexOfTarget());
+          await fetchWalletTransactions(indexOfTarget());
         } catch (err) {
           // Not saved here, but a later save must not persist the caches fetchBalance dropped.
           if (refresh) refresh.restore();
