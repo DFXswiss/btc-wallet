@@ -19,17 +19,18 @@ OUT="${OUT:-/out}"
 # leak into the outputs even if a tool records an absolute path.
 WORK="${WORK:-/build/btc-wallet}"
 
-INFO="$(bash "$SRC/scripts/release-version.sh" "$RELEASE_TAG")"
-VERSION_NAME="$(echo "$INFO" | sed -n 's/^marketing_version=//p')"
-VERSION_CODE="$(echo "$INFO" | sed -n 's/^version_code=//p')"
-[ "$VERSION_CODE" != "0" ] || { echo "RELEASE_TAG must be a vX.Y.Z release tag" >&2; exit 1; }
-
 # A full clone of the tag: scripts/release-notes.sh reads the commit log since the
 # previous tag into release-notes.json, which is bundled into the app.
 rm -rf "$WORK"
 git -c advice.detachedHead=false clone --quiet --no-local "$SRC" "$WORK"
 cd "$WORK"
 git -c advice.detachedHead=false checkout --quiet "refs/tags/$RELEASE_TAG"
+
+# The tag's own version generator, as the release workflow runs it.
+INFO="$(bash scripts/release-version.sh "$RELEASE_TAG")"
+VERSION_NAME="$(echo "$INFO" | sed -n 's/^marketing_version=//p')"
+VERSION_CODE="$(echo "$INFO" | sed -n 's/^version_code=//p')"
+[ "$VERSION_CODE" != "0" ] || { echo "RELEASE_TAG must be a vX.Y.Z release tag" >&2; exit 1; }
 
 # The release workflow runs on the tag push, so GITHUB_REF_NAME is the tag; it ends
 # up in current-branch.json (About screen).

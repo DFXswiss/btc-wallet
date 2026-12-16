@@ -27,12 +27,21 @@ mkdir -p "$OUT_DIR"
 ENV_ARGS=(-e "RELEASE_TAG=$TAG")
 [ -n "${BREEZ_API_KEY:-}" ] && ENV_ARGS+=(-e BREEZ_API_KEY)
 
-# The build script comes from the tag itself, so the build follows that tag's rules.
+# The image always comes from this checkout's Dockerfile. The in-container build
+# script comes from the tag when the tag has one; a tag older than this script uses
+# this checkout's copy, and the build says so.
 "$ENGINE" run --rm --platform linux/amd64 \
   "${ENV_ARGS[@]}" \
   -v "$REPO_ROOT:/src:ro" \
   -v "$OUT_DIR:/out" \
   "$IMAGE" \
-  bash -c 'git config --global --add safe.directory "*" && git -C /src show "refs/tags/$RELEASE_TAG:scripts/reproducible/build-in-container.sh" > /tmp/build-in-container.sh 2>/dev/null || cp /src/scripts/reproducible/build-in-container.sh /tmp/build-in-container.sh; bash /tmp/build-in-container.sh'
+  bash -c 'git config --global --add safe.directory "*"
+    if git -C /src show "refs/tags/$RELEASE_TAG:scripts/reproducible/build-in-container.sh" > /tmp/build-in-container.sh 2>/dev/null; then
+      echo "Using build-in-container.sh of $RELEASE_TAG"
+    else
+      echo "WARNING: $RELEASE_TAG has no scripts/reproducible/build-in-container.sh; using the copy of this checkout" >&2
+      cp /src/scripts/reproducible/build-in-container.sh /tmp/build-in-container.sh
+    fi
+    bash /tmp/build-in-container.sh'
 
 echo "Outputs: $OUT_DIR"

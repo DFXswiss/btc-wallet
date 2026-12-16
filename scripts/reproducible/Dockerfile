@@ -1,7 +1,8 @@
 # Pinned build environment for the reproducible Android release (issue #169).
-# Every tool version here matches the release workflow (.github/workflows/release.yml)
-# and the Gradle files; change both together. See docs/reproducible-builds.md.
-FROM --platform=linux/amd64 ubuntu:24.04@sha256:UBUNTU_DIGEST
+# The release workflow (.github/workflows/release.yml) requests Node 20, Temurin 17 and
+# bundletool 1.18.3; this image pins the exact patch release of each. The SDK packages
+# are the ones android/build.gradle names. See docs/reproducible-builds.md.
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -14,25 +15,26 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # JDK: Temurin, the distribution of actions/setup-java in the release workflow.
-ARG JDK_VERSION=JDK_VERSION_VALUE
-ARG JDK_SHA256=JDK_SHA256_VALUE
-RUN curl -fsSL -o /tmp/jdk.tar.gz "JDK_URL_VALUE" \
+ARG JDK_VERSION=17.0.21.1_2
+ARG JDK_SHA256=0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4
+RUN curl -fsSL -o /tmp/jdk.tar.gz "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_${JDK_VERSION}.tar.gz" \
  && echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c - \
  && mkdir -p /opt/jdk && tar -xzf /tmp/jdk.tar.gz -C /opt/jdk --strip-components=1 \
  && rm /tmp/jdk.tar.gz
 ENV JAVA_HOME=/opt/jdk
 
-# Node.js: the version of .nvmrc.
-ARG NODE_VERSION=NODE_VERSION_VALUE
-ARG NODE_SHA256=NODE_SHA256_VALUE
+# Node.js: a pinned release of Node 20, the major the release workflow requests.
+ARG NODE_VERSION=20.20.2
+ARG NODE_SHA256=df770b2a6f130ed8627c9782c988fda9669fa23898329a61a871e32f965e007d
 RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
  && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 \
  && rm /tmp/node.tar.xz
 
-# Android SDK: exactly the packages android/build.gradle names.
-ARG CMDLINE_TOOLS_BUILD=CMDLINE_TOOLS_BUILD_VALUE
-ARG CMDLINE_TOOLS_SHA256=CMDLINE_TOOLS_SHA256_VALUE
+# Android SDK: the platform, build-tools and NDK android/build.gradle names, plus
+# CMake 3.22.1, the default of the Android Gradle plugin (the app sets no version).
+ARG CMDLINE_TOOLS_BUILD=17093898
+ARG CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
 ENV ANDROID_HOME=/opt/android-sdk
 RUN curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_BUILD}_latest.zip" \
  && echo "${CMDLINE_TOOLS_SHA256}  /tmp/cmdline-tools.zip" | sha256sum -c - \
@@ -46,12 +48,12 @@ RUN yes | sdkmanager --licenses >/dev/null \
       "platforms;android-36" \
       "build-tools;36.0.0" \
       "ndk;28.2.13676358" \
-      "cmake;CMAKE_VERSION_VALUE" \
+      "cmake;3.22.1" \
  && rm -rf /root/.android/cache
 
 # bundletool: the version the release workflow uses (BUNDLETOOL_VERSION).
 ARG BUNDLETOOL_VERSION=1.18.3
-ARG BUNDLETOOL_SHA256=BUNDLETOOL_SHA256_VALUE
+ARG BUNDLETOOL_SHA256=a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
 RUN curl -fsSL -o /opt/bundletool.jar "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar" \
  && echo "${BUNDLETOOL_SHA256}  /opt/bundletool.jar" | sha256sum -c - \
  && printf '#!/bin/sh\nexec java -jar /opt/bundletool.jar "$@"\n' > /usr/local/bin/bundletool \
