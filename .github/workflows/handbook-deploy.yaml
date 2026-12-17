@@ -27,9 +27,13 @@ on:
 permissions:
   contents: read
 
+# Every run that a push starts must end within 10 minutes, waiting included.
+# A newer push cancels the older run instead of waiting behind it: the newer
+# run builds, pushes and deploys the newer state of develop anyway, and the
+# deploy step itself is idempotent.
 concurrency:
   group: handbook-deploy
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 # Fixed values per issue #211.
 env:
@@ -41,7 +45,10 @@ jobs:
   build-and-deploy:
     name: Build, push, deploy, smoke
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    # Build and push take about as long as in handbook-check.yaml, the deploy
+    # and the smoke poll (at most about 2 minutes) follow. 9 minutes keeps a
+    # hung run under the 10 minute rule.
+    timeout-minutes: 9
     steps:
       # Preflight before any side effect (checkout, docker login, image push).
       # This workflow is not on the default branch until merged, so
@@ -81,26 +88,28 @@ jobs:
           fi
 
       - name: Checkout
-        # Pin SHA for v4.4.0 (gh api repos/actions/checkout/commits/v4.4.0)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # Pin SHA for v7.0.1 (git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Log in to Docker Hub
-        # Pin SHA for v3.7.0 (gh api repos/docker/login-action/commits/v3.7.0)
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        # Pin SHA for v4.8.0 (git ls-remote https://github.com/docker/login-action refs/tags/v4.8.0)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Set up Docker Buildx
-        # Pin SHA for v3.12.0 (gh api repos/docker/setup-buildx-action/commits/v3.12.0)
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        # Pin SHA for v4.4.1 (git ls-remote https://github.com/docker/setup-buildx-action refs/tags/v4.4.1)
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build and push Docker image
-        # Pin SHA for v6.19.2 (gh api repos/docker/build-push-action/commits/v6.19.2)
+        # Pin SHA for v7.4.0 (git ls-remote https://github.com/docker/build-push-action refs/tags/v7.4.0)
         # Tag both :latest (rolling) and :${{ github.sha }} (immutable). If SSH or
         # smoke fails after push, rollback is possible by redeploying the last
         # known-good SHA tag — automation of that rollback is an ops decision.
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile.handbook
@@ -111,6 +120,9 @@ jobs:
           platforms: linux/arm64
           build-args: |
             GIT_SHA=${{ github.sha }}
+          # Layer cache shared with handbook-check.yaml (same scope).
+          cache-from: type=gha,scope=handbook-arm64
+          cache-to: type=gha,scope=handbook-arm64,mode=max
 
       # Pin cloudflared and verify SHA256 (release binary, not "latest").
       - name: Install cloudflared
@@ -151,14 +163,16 @@ jobs:
       - name: Smoke test public endpoint
         run: |
           set -euo pipefail
-          for i in $(seq 1 30); do
-            code=$(curl -sS -L --max-redirs 3 -o /dev/null -w '%{http_code}' --max-time 10 "$SMOKE_URL" || echo "000")
+          # 12 attempts of at most 5 s each, 5 s apart: about 2 minutes, so the
+          # whole run stays under the 10 minute rule.
+          for i in $(seq 1 12); do
+            code=$(curl -sS -L --max-redirs 3 -o /dev/null -w '%{http_code}' --max-time 5 "$SMOKE_URL" || echo "000")
             if [ "$code" = "200" ]; then
               echo "handbook responded 200 after ${i} attempt(s)"
               exit 0
             fi
-            echo "[$i/30] $SMOKE_URL -> ${code} (waiting 10 s)"
-            sleep 10
+            echo "[$i/12] $SMOKE_URL -> ${code} (waiting 5 s)"
+            sleep 5
           done
-          echo "::error::handbook never returned 200 within ~5 min after deploy"
+          echo "::error::handbook never returned 200 within ~2 min after deploy"
           exit 1

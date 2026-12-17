@@ -1,6 +1,6 @@
 # Critical flows
 
-These flows must pass before a release. Each flow names the inventory rows it proves. The Automation field tells whether a script runs it and what remains manual; the Detox specs it cites run on an Android emulator in the `Tests e2e Android` workflow: job `detox` runs the suites without funds on pull requests that are not drafts (on a draft only with the `ci:full` label), and job `detox-funded` runs the funded suites when the `e2e:funded` label is added and a reviewer releases the protected `e2e-funded` environment. Neither job blocks a merge yet. Funded flows need real sats and are run by a person with the team's test funds.
+These flows must pass before a release. Each flow names the inventory rows it proves. The Automation field tells whether a script runs it and what remains manual; the Detox specs it cites run on an Android emulator in the `Tests e2e Android` workflow: the workflow is started by hand on a branch (it takes about an hour, so no pull request or push starts it); job `detox` runs the suites without funds on every such run, and job `detox-funded` runs the funded suites when **funded** is checked and a reviewer releases the protected `e2e-funded` environment. Neither job blocks a merge yet. Funded flows need real sats and are run by a person with the team's test funds.
 
 ## Preconditions for every flow
 

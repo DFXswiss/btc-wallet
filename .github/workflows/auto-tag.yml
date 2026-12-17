@@ -3,13 +3,17 @@ name: Auto Tag on Merge
 # Every merge to develop creates the next internal-release tag vX.Y.Z (PATCH+1),
 # which triggers the release workflow. A manual vX.Y.0 tag = production candidate.
 # Mirrors RealUnitCH/app's auto-tag.yaml.
+#
+# A run takes seconds. The 4 minute limit keeps a run that waits behind the
+# previous one of the group (4 + 4 = 8 minutes) under the 10 minute rule.
 
 on:
   push:
     branches: [develop]
 
+# The tag is pushed over SSH with TAG_DEPLOY_KEY, not with GITHUB_TOKEN.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: auto-tag
@@ -19,16 +23,18 @@ jobs:
   create-tag:
     name: Create internal release tag
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       # Deploy key so the tag push re-triggers the release workflow — a push
       # made with the default GITHUB_TOKEN does NOT trigger other workflows.
-      - uses: webfactory/ssh-agent@v0.9.0
+      # The tag goes over SSH, so the checkout above needs no persisted token.
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.TAG_DEPLOY_KEY }}
       - name: Use SSH remote
