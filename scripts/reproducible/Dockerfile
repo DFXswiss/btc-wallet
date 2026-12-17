@@ -32,7 +32,9 @@ RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/nod
  && rm /tmp/node.tar.xz
 
 # Android SDK: the platform, build-tools and NDK android/build.gradle names, plus
-# CMake 3.22.1, the default of the Android Gradle plugin (the app sets no version).
+# CMake 3.22.1, the default of the Android Gradle plugin (the app sets no version),
+# NDK 27.0.12077973, which the realm module requests, and platform-tools, which the
+# Android Gradle plugin installs otherwise; nothing is downloaded during the build.
 ARG CMDLINE_TOOLS_BUILD=17093898
 ARG CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
 ENV ANDROID_HOME=/opt/android-sdk
@@ -48,7 +50,9 @@ RUN yes | sdkmanager --licenses >/dev/null \
       "platforms;android-36" \
       "build-tools;36.0.0" \
       "ndk;28.2.13676358" \
+      "ndk;27.0.12077973" \
       "cmake;3.22.1" \
+      "platform-tools" \
  && rm -rf /root/.android/cache
 
 # bundletool: the version the release workflow uses (BUNDLETOOL_VERSION).

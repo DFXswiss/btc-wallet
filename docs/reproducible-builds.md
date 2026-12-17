@@ -15,6 +15,8 @@ published app (issue [#169](https://github.com/DFXswiss/btc-wallet/issues/169)).
 | Android platform    | `android-36`                    | `android/build.gradle` `compileSdkVersion`    |
 | Build tools         | 36.0.0                          | `android/build.gradle` `buildToolsVersion`    |
 | NDK                 | 28.2.13676358                   | `android/build.gradle` `ndkVersion`           |
+| NDK (realm module)  | 27.0.12077973                   | `ndkVersion` of the `realm` package           |
+| Platform-tools      | latest at image build           | required by the Android Gradle plugin         |
 | CMake               | 3.22.1                          | default of the Android Gradle plugin          |
 | bundletool          | 1.18.3                          | `release.yml` `BUNDLETOOL_VERSION`            |
 
