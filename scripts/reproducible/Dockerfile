@@ -33,8 +33,9 @@ RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/nod
 
 # Android SDK: the platform, build-tools and NDK android/build.gradle names, plus
 # CMake 3.22.1, the default of the Android Gradle plugin (the app sets no version),
-# NDK 27.0.12077973, which the realm module requests, and platform-tools, which the
-# Android Gradle plugin installs otherwise; nothing is downloaded during the build.
+# NDK 27.0.12077973, the default NDK of the Android Gradle plugin 8.12.0, which library
+# modules without their own ndkVersion (such as realm) use, and platform-tools; the
+# plugin would otherwise download both during the build.
 ARG CMDLINE_TOOLS_BUILD=17093898
 ARG CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
 ENV ANDROID_HOME=/opt/android-sdk
