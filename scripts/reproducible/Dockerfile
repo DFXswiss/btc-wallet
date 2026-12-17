@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git unzip xz-utils python3 make g++ file \
+      ca-certificates curl git unzip xz-utils python3 make g++ file patch \
  && rm -rf /var/lib/apt/lists/*
 
 # JDK: Temurin, the distribution of actions/setup-java in the release workflow.
