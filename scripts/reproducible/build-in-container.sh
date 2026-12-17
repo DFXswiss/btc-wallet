@@ -41,7 +41,8 @@ unset GITHUB_HEAD_REF
 # that writes release-notes.json and current-branch.json).
 npm ci --omit=dev --no-audit --no-fund
 
-# react-native-config reads ENVFILE; the release adds BREEZ_API_KEY to .env.prd.
+# react-native-config reads ENVFILE; like the release, point it at a temporary copy
+# of .env.prd with BREEZ_API_KEY appended.
 ENVFILE_PATH="$(mktemp /tmp/repro-env.XXXXXX)"
 cp .env.prd "$ENVFILE_PATH"
 if [ -n "${BREEZ_API_KEY:-}" ]; then

@@ -50,7 +50,8 @@ The outputs land in `reproducible-out/vX.Y.Z/`: `app-release-unsigned.apk`,
 
 ### BREEZ_API_KEY
 
-The release appends `BREEZ_API_KEY` to `.env.prd`. react-native-config writes every
+The release points `ENVFILE` at a temporary copy of `.env.prd` with `BREEZ_API_KEY`
+appended; the tracked `.env.prd` is not changed. react-native-config writes every
 value of that file into `BuildConfig` (dex) and into the string resources
 (`resources.arsc`). Without the same key these files differ, and so does
 `assets/dexopt/baseline.prof`, which refers to the dex files. To compare byte for byte,
