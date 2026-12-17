@@ -7,6 +7,7 @@ import {
   PixelRatio,
   Platform,
   Image,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -32,7 +33,7 @@ import TransactionsNavigationHeader from '../../components/TransactionsNavigatio
 import PropTypes from 'prop-types';
 import DeeplinkSchemaMatch from '../../class/deeplink-schema-match';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
-import { getLightningWallet } from '../../helpers/lightning-wallet';
+import { getLightningWallet, isRetiredLdsWallet } from '../../helpers/lightning-wallet';
 import BoltCard from '../../class/boltcard';
 import scanqrHelper from '../../helpers/scan-qr';
 import DfxServicesButtons from '../../components/DfxServicesButtons';
@@ -61,7 +62,10 @@ const WalletHome = ({ navigation }) => {
   const { setParams, navigate } = useNavigation();
   const { colors, scanImage } = useTheme();
   const walletActionButtonsRef = useRef();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  // Keeps the last row above the floating Receive/Scan/Send buttons: FContainer is 6.3% of the screen height
+  // (at least 44) and sits 30 (Android 20) above the bottom; 16 more leave a gap.
+  const listBottomPadding = Math.max(44, height * 0.063) + (Platform.OS === 'android' ? 20 : 30) + 16;
   const isFocused = useIsFocused();
   const getPrivateText = usePrivateText();
   const insets = useSafeAreaInsets();
@@ -272,8 +276,8 @@ const WalletHome = ({ navigation }) => {
   const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
   const onAddLightningPress = useCallback(() => {
-    // Adds the seed's existing lightning.space wallet, otherwise the Spark wallet, in place — no provider screen.
-    // AddLightning remains in the navigator for Taproot-asset wallets only.
+    // Adds the Spark wallet in place — no provider screen. AddLightning remains in the navigator for
+    // Taproot-asset wallets only.
     async function addLightning() {
       if (isAddingLightning) return;
       setIsAddingLightning(true);
@@ -328,8 +332,21 @@ const WalletHome = ({ navigation }) => {
       isCreatingLightning: (isCreating || isAddingLightning) && !lnWallet,
     });
 
+    // lightning.space wallets are never the Lightning wallet; each keeps a row of its own that says the service
+    // was discontinued and opens its details, where it can be deleted.
+    for (const retiredWallet of wallets.filter(isRetiredLdsWallet)) {
+      tmpWallets.push({
+        wallet: retiredWallet,
+        title: 'Bitcoin',
+        subtitle: loc.wallets.lds_retired_label,
+        testID: 'RetiredLdsWalletRow',
+        walletID: retiredWallet.getID(),
+        onPress: () => navigate('WalletsRoot', { screen: 'WalletDetails', params: { walletID: retiredWallet.getID() } }),
+      });
+    }
+
     return tmpWallets;
-  }, [wallets, isCreating, isAddingLightning, onAddLightningPress, lnWallet]);
+  }, [wallets, isCreating, isAddingLightning, onAddLightningPress, lnWallet, navigate]);
 
   return (
     <View style={styles.flex}>
@@ -375,13 +392,17 @@ const WalletHome = ({ navigation }) => {
         </View>
       )}
       <DfxServicesButtons />
-      <View style={[styles.list, stylesHook.list]}>
+      <ScrollView
+        testID="HomeWalletList"
+        style={[styles.list, stylesHook.list]}
+        contentContainerStyle={{ paddingBottom: listBottomPadding }}
+      >
         {displayWallets.map((item, i) => (
           <TouchableOpacity
             key={i}
             testID={item.wallet ? item.testID : `${item.testID}Empty`}
             disabled={!item.wallet}
-            onPress={() => navigate('WalletsRoot', { screen: 'WalletAsset', params: { walletID: item.wallet?.getID() } })}
+            onPress={item.onPress || (() => navigate('WalletsRoot', { screen: 'WalletAsset', params: { walletID: item.wallet?.getID() } }))}
           >
             {item.wallet ? (
               <BlueListItem
@@ -420,7 +441,7 @@ const WalletHome = ({ navigation }) => {
             )}
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
       <FContainer ref={walletActionButtonsRef}>
         {wallet?.allowReceive() && (
           <FButton
