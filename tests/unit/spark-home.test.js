@@ -2,8 +2,8 @@ import React, { useState, useCallback } from 'react';
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
-import { ActivityIndicator, Alert, I18nManager, InteractionManager, Platform } from 'react-native';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { ActivityIndicator, Alert, I18nManager, InteractionManager, Platform, StyleSheet } from 'react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 const mockReactFlags = { hideTotalWallet: false, deactivateWalletRows: false };
 jest.mock('react', () => {
@@ -140,16 +140,16 @@ const mockSync = jest.fn(() => Promise.resolve());
 const mockIsConnected = jest.fn(() => false);
 const mockRequireSdk = jest.fn();
 
-// The discovery itself is covered in lightning-recovery.test.js; here it only decides between an
-// existing lightning.space wallet and the real Spark creation.
-const mockAddExistingLds = jest.fn();
+// The hook itself is covered in lightning-recovery.test.js; here a probe sees each add before the real
+// Spark creation runs.
+const mockBeforeAdd = jest.fn();
 jest.mock('../../hooks/lightningRecovery.hook', () => ({
   useLightningRecovery: () => {
     const { useSparkContext } = require('../../api/spark/contexts/spark.context');
     const { createSparkWallet } = useSparkContext();
     return {
       addLightningWallet: async wallet => {
-        if (await mockAddExistingLds(wallet)) return;
+        await mockBeforeAdd(wallet);
         await createSparkWallet(wallet);
       },
     };
@@ -300,7 +300,7 @@ function pressLightningAdd(screen) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockAddExistingLds.mockResolvedValue(false);
+  mockBeforeAdd.mockResolvedValue(undefined);
   mockDisconnect.mockImplementation(() => Promise.resolve());
   mockSync.mockImplementation(() => Promise.resolve());
   mockIsConnected.mockReturnValue(false);
@@ -332,26 +332,11 @@ beforeEach(() => {
 });
 
 describe('home screen Spark Lightning add path (render)', () => {
-  it('adds an existing lightning.space wallet instead of creating a Spark wallet', async () => {
-    const onChain = makeOnChain('onchain-add');
-    mockAddExistingLds.mockResolvedValue(true);
-    const screen = renderHome([onChain]);
-
-    await waitFor(() => expect(screen.getAllByText(loc._.add).length).toBeGreaterThan(0));
-    await act(async () => {
-      pressLightningAdd(screen);
-    });
-
-    await waitFor(() => expect(mockAddExistingLds).toHaveBeenCalledWith(onChain));
-    expect(mockConnect).not.toHaveBeenCalled();
-  });
-
-  it('checks and creates Lightning from the main wallet, even when a native SegWit wallet comes later', async () => {
+  it('creates Lightning from the main wallet, even when a native SegWit wallet comes later', async () => {
     const { deriveSparkMnemonic } = require('../../api/spark/spark-seed');
     const mainMnemonic = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
     const main = { ...makeOnChain('onchain-main'), type: 'HDsegwitP2SH', getSecret: () => mainMnemonic };
     const laterBech32 = makeOnChain('onchain-bech32');
-    mockAddExistingLds.mockResolvedValue(false);
     const screen = renderHome([main, laterBech32]);
 
     await waitFor(() => expect(screen.getAllByText(loc._.add).length).toBeGreaterThan(0));
@@ -359,14 +344,14 @@ describe('home screen Spark Lightning add path (render)', () => {
       pressLightningAdd(screen);
     });
 
-    await waitFor(() => expect(mockAddExistingLds).toHaveBeenCalledWith(main));
+    await waitFor(() => expect(mockBeforeAdd).toHaveBeenCalledWith(main));
     await waitFor(() => expect(mockConnect).toHaveBeenCalledWith(deriveSparkMnemonic(mainMnemonic), expect.any(Function)));
     expect(mockConnect).not.toHaveBeenCalledWith(deriveSparkMnemonic(MNEMONIC), expect.any(Function));
   });
 
-  it('shows a retry alert and creates nothing when the lightning.space check fails', async () => {
+  it('shows a retry alert and creates nothing when adding Lightning fails', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    mockAddExistingLds.mockRejectedValue({ statusCode: 503 });
+    mockBeforeAdd.mockRejectedValue({ statusCode: 503 });
     const screen = renderHome([makeOnChain('onchain-add')]);
 
     await waitFor(() => expect(screen.getAllByText(loc._.add).length).toBeGreaterThan(0));
@@ -385,8 +370,8 @@ describe('home screen Spark Lightning add path (render)', () => {
     alert.mockRestore();
   });
 
-  it('shows the spinner before the Lightning account check starts', async () => {
-    mockAddExistingLds.mockImplementationOnce(() => new Promise(() => {}));
+  it('shows the spinner before adding Lightning starts', async () => {
+    mockBeforeAdd.mockImplementationOnce(() => new Promise(() => {}));
     const screen = renderHome([makeOnChain()]);
     await waitFor(() => expect(screen.getByText(loc.wallets.lightning_spark_wallet_label)).toBeTruthy());
 
@@ -395,8 +380,8 @@ describe('home screen Spark Lightning add path (render)', () => {
     });
 
     expect(screen.UNSAFE_queryAllByType(ActivityIndicator).length).toBeGreaterThan(0);
-    expect(mockAddExistingLds).not.toHaveBeenCalled();
-    await waitFor(() => expect(mockAddExistingLds).toHaveBeenCalledTimes(1));
+    expect(mockBeforeAdd).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockBeforeAdd).toHaveBeenCalledTimes(1));
   });
 
   it('creates a Spark wallet in place: spinner while creating, then Lightning', async () => {
@@ -441,17 +426,18 @@ describe('home screen Spark Lightning add path (render)', () => {
     expect(mockConnect).toHaveBeenCalled();
   });
 
-  it('opens the LDS wallet from the Lightning row when both a Spark wallet and an LDS wallet exist', async () => {
-    const lds = makeLds('lds-both', 99);
+  it('opens the Spark wallet from the Lightning row when both a Spark wallet and an LDS wallet exist', async () => {
+    const lds = makeLds('lds-both', 0);
     const spark = makeSpark('spark-both', 1);
     mockIsConnected.mockReturnValue(true);
-    const screen = renderHome([makeOnChain(), spark, lds]);
+    const screen = renderHome([makeOnChain(), lds, spark]);
     await waitFor(() => expect(screen.getByText(loc.wallets.lightning_spark_wallet_label)).toBeTruthy());
     expect(screen.queryByText('Lightning Wallet')).toBeNull();
     expect(screen.queryByText('Lightning-Wallet')).toBeNull();
 
     fireEvent.press(screen.getByText(loc.wallets.lightning_spark_wallet_label));
-    expect(mockNavigate).toHaveBeenCalledWith('WalletsRoot', { screen: 'WalletAsset', params: { walletID: 'lds-both' } });
+    expect(mockNavigate).toHaveBeenCalledWith('WalletsRoot', { screen: 'WalletAsset', params: { walletID: 'spark-both' } });
+    expect(mockNavigate).not.toHaveBeenCalledWith('WalletsRoot', { screen: 'WalletAsset', params: { walletID: 'lds-both' } });
   });
 
   it('shows an alert on create failure, persists nothing, and leaves the row usable', async () => {
@@ -625,7 +611,7 @@ describe('home screen wallet rows and receive/send', () => {
     });
   });
 
-  it('keeps an existing LDS wallet for receive when a Spark wallet also exists', async () => {
+  it('receives on the Spark wallet, not on an LDS wallet listed before it', async () => {
     const lds = makeLds('lds-recv');
     const spark = makeSpark('spark-recv');
     mockIsConnected.mockReturnValue(true);
@@ -634,33 +620,86 @@ describe('home screen wallet rows and receive/send', () => {
     fireEvent.press(screen.getByTestId('ReceiveButton'));
     expect(mockNavigate).toHaveBeenCalledWith('ReceiveDetailsRoot', {
       screen: 'LNDReceive',
-      params: { walletID: 'lds-recv' },
+      params: { walletID: 'spark-recv' },
     });
   });
 
-  it('opens PosReceive for an LDS wallet in POS mode', async () => {
+  it('receives on the main wallet when an LDS wallet is the only Lightning wallet, also in POS mode', async () => {
     const lds = makeLds('lds-pos');
     lds.isPosMode = true;
     const screen = renderHome([makeOnChain('onchain-pos'), lds]);
     await waitFor(() => expect(screen.getByTestId('ReceiveButton')).toBeTruthy());
     fireEvent.press(screen.getByTestId('ReceiveButton'));
     expect(mockNavigate).toHaveBeenCalledWith('ReceiveDetailsRoot', {
-      screen: 'PosReceive',
-      params: { walletID: 'lds-pos' },
+      screen: 'ReceiveDetails',
+      params: { walletID: 'onchain-pos' },
     });
+    expect(mockNavigate).not.toHaveBeenCalledWith('ReceiveDetailsRoot', expect.objectContaining({ params: { walletID: 'lds-pos' } }));
   });
 
-  it('shows an existing LDS wallet in the Lightning row instead of offering a new Spark wallet', async () => {
-    const lds = makeLds('lds-row', 51);
+  it('offers a new Spark wallet when an LDS wallet is the only Lightning wallet, and lists the LDS wallet as discontinued', async () => {
+    const lds = makeLds('lds-row', 0);
     const screen = renderHome([makeOnChain(), lds]);
     await waitFor(() => expect(screen.getByText(loc.wallets.lightning_spark_wallet_label)).toBeTruthy());
-    expect(screen.getAllByText(loc._.add)).toHaveLength(1);
-    fireEvent.press(screen.getByText(loc.wallets.lightning_spark_wallet_label));
-    expect(mockNavigate).toHaveBeenCalledWith('WalletsRoot', {
-      screen: 'WalletAsset',
-      params: { walletID: 'lds-row' },
+
+    // Multisig and Lightning rows are both empty.
+    expect(screen.getAllByText(loc._.add)).toHaveLength(2);
+    expect(screen.getByTestId('LightningWalletRowEmpty')).toBeTruthy();
+    expect(screen.queryByTestId('LightningWalletRow')).toBeNull();
+
+    expect(screen.getByText(loc.wallets.lds_retired_label)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('RetiredLdsWalletRow'));
+    expect(mockNavigate).toHaveBeenCalledWith('WalletsRoot', { screen: 'WalletDetails', params: { walletID: 'lds-row' } });
+
+    await act(async () => {
+      pressLightningAdd(screen);
     });
-    expect(mockConnect).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockConnect).toHaveBeenCalled());
+  });
+
+  it('puts every discontinued row in the scrollable wallet list, clear of the action buttons', async () => {
+    const screen = renderHome([makeOnChain(), makeLds('lds-a', 0), makeLds('lds-b', 0), makeLds('lds-c', 0)]);
+    await waitFor(() => expect(screen.getAllByTestId('RetiredLdsWalletRow')).toHaveLength(3));
+
+    const list = screen.getByTestId('HomeWalletList');
+    expect(list.type).toBe('RCTScrollView');
+    expect(within(list).getAllByTestId('RetiredLdsWalletRow')).toHaveLength(3);
+    expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBeGreaterThan(0);
+  });
+
+  it('pads the wallet list past the top of the floating action bar on a tall iPad screen', async () => {
+    const RN = require('react-native');
+    const dims = jest.spyOn(RN, 'useWindowDimensions').mockReturnValue({ width: 1024, height: 1366, scale: 2, fontScale: 1 });
+    try {
+      const screen = renderHome([makeOnChain(), makeLds('lds-ipad', 0)]);
+      await waitFor(() => expect(screen.getByTestId('HomeWalletList')).toBeTruthy());
+      // FContainer: 6.3% of the height (min 44) at bottom 30 on iOS, so its top edge is about 116 above the bottom.
+      const barTop = Math.max(44, 1366 * 0.063) + 30;
+      expect(StyleSheet.flatten(screen.getByTestId('HomeWalletList').props.contentContainerStyle).paddingBottom).toBeGreaterThan(barTop);
+    } finally {
+      dims.mockRestore();
+    }
+  });
+
+  it('lists no discontinued row without an LDS wallet', async () => {
+    mockIsConnected.mockReturnValue(true);
+    const screen = renderHome([makeOnChain(), makeSpark('spark-no-lds', 1)]);
+    await waitFor(() => expect(screen.getByText(loc.wallets.lightning_spark_wallet_label)).toBeTruthy());
+    expect(screen.queryByTestId('RetiredLdsWalletRow')).toBeNull();
+    expect(screen.queryByText(loc.wallets.lds_retired_label)).toBeNull();
+  });
+
+  it('keeps a custom LNDHub wallet as the Lightning wallet', async () => {
+    const custodian = { ...makeLds('custodian-row', 7), type: 'lightningCustodianWallet' };
+    mockIsConnected.mockReturnValue(true);
+    const screen = renderHome([makeOnChain(), makeSpark('spark-with-custodian', 1), custodian]);
+    await waitFor(() => expect(screen.getByTestId('LightningWalletRow')).toBeTruthy());
+    expect(screen.queryByTestId('RetiredLdsWalletRow')).toBeNull();
+    fireEvent.press(screen.getByTestId('ReceiveButton'));
+    expect(mockNavigate).toHaveBeenCalledWith('ReceiveDetailsRoot', {
+      screen: 'LNDReceive',
+      params: { walletID: 'custodian-row' },
+    });
   });
 
   it('opens ScanCodeSend from the send button', async () => {
@@ -789,18 +828,18 @@ describe('home screen scan and barcode', () => {
     expect(mockNavigate).toHaveBeenCalledWith('SendDetailsRoot', { screen: 'SendDetails', params: { uri: 'bitcoin:addr' } });
   });
 
-  it('routes a combined payload to the lightning.space wallet, as on develop', async () => {
+  it('routes a combined payload to the main wallet, not to a lightning.space wallet', async () => {
     mockIsBoth.mockReturnValue({ bitcoin: 'bitcoin:addr', lndInvoice: 'lnbc1' });
-    mockBothOnSelect.mockReturnValue(['SendDetailsRoot', { screen: 'ScanLndInvoice', params: { uri: 'lnbc1' } }]);
+    mockBothOnSelect.mockReturnValue(['SendDetailsRoot', { screen: 'SendDetails', params: { uri: 'bitcoin:addr' } }]);
     mockScanQr.mockResolvedValue('bitcoin:addr&lightning=lnbc1');
     const screen = renderHome([makeOnChain('onchain-both'), makeLds('lds-both-scan')]);
     await waitFor(() => expect(screen.getByText(loc.send.details_scan)).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByText(loc.send.details_scan));
     });
-    expect(mockBothOnSelect.mock.calls[0][0].getID()).toBe('lds-both-scan');
+    expect(mockBothOnSelect.mock.calls[0][0].getID()).toBe('onchain-both');
     expect(Haptic.trigger).toHaveBeenCalledWith('impactLight', { ignoreAndroidSystemSettings: false });
-    expect(mockNavigate).toHaveBeenCalledWith('SendDetailsRoot', { screen: 'ScanLndInvoice', params: { uri: 'lnbc1' } });
+    expect(mockNavigate).toHaveBeenCalledWith('SendDetailsRoot', { screen: 'SendDetails', params: { uri: 'bitcoin:addr' } });
   });
 
   it('routes a combined payload to Spark when it is the Lightning wallet', async () => {
@@ -815,16 +854,16 @@ describe('home screen scan and barcode', () => {
     expect(mockBothOnSelect.mock.calls[0][0].getID()).toBe('spark-only');
   });
 
-  it('routes a combined bitcoin+lightning payload to Lightning when Spark is listed first', async () => {
+  it('routes a combined bitcoin+lightning payload to Spark when an LDS wallet is listed before it', async () => {
     mockIsBoth.mockReturnValue({ bitcoin: 'bitcoin:addr', lndInvoice: 'lnbc1' });
     mockBothOnSelect.mockReturnValue(['SendDetailsRoot', { screen: 'ScanLndInvoice', params: { uri: 'lnbc1' } }]);
     mockScanQr.mockResolvedValue('bitcoin:addr&lightning=lnbc1');
-    const screen = renderHome([makeSpark('spark-first'), makeLds('lds-after-spark')]);
+    const screen = renderHome([makeOnChain('onchain-first'), makeLds('lds-before-spark'), makeSpark('spark-after-lds')]);
     await waitFor(() => expect(screen.getByText(loc.send.details_scan)).toBeTruthy());
     await act(async () => {
       fireEvent.press(screen.getByText(loc.send.details_scan));
     });
-    expect(mockBothOnSelect.mock.calls[0][0].getID()).toBe('lds-after-spark');
+    expect(mockBothOnSelect.mock.calls[0][0].getID()).toBe('spark-after-lds');
   });
 
   it('forwards an LNURL to LnurlNavigationForwarder with the first wallet id', async () => {

@@ -536,6 +536,8 @@
     "lightning_spark_source_missing": "Lightning appartiene a \"{label}\". Quel portafoglio non è più nell'app. Ripristinalo per usare di nuovo Lightning.",
     "lightning_spark_address_unavailable": "Nessun indirizzo di ricezione è ancora disponibile. Verifica la connessione del wallet e riprova.",
     "lightning_account_check_failed": "Non è stato possibile verificare l'account Lightning esistente. Non è stato aggiunto nulla. Riprova.",
+    "lds_retired_label": "lightning.space (dismesso)",
+    "lds_retired_notice": "lightning.space ha dismesso il servizio. Questo wallet non può più essere utilizzato e può essere eliminato.",
     "lightning_spark_private_mode": "Modalità privata",
     "lightning_spark_private_mode_hint": "Nasconde i tuoi trasferimenti agli explorer pubblici",
     "lightning_spark_private_mode_error": "Impossibile modificare la modalità privata. Riprova.",

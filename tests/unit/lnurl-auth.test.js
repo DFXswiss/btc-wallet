@@ -80,7 +80,7 @@ const SAMPLE_LNURL = 'LNURL1DP68GURN8GHJ7MRWW3UXYMM59E3XJEMNW4HZU7RE0GHKCMN4WFKZ
 function makeOffchainWallet(overrides = {}) {
   return {
     getID: () => 'ln-1',
-    type: 'lightningLdsWallet',
+    type: 'lightningCustodianWallet',
     chain: Chain.OFFCHAIN,
     lnAddress: 'user@example.com',
     addressOwnershipProof: 'proof',
@@ -218,6 +218,44 @@ describe('LnurlAuth without Lightning wallet', () => {
 
     expect(mockGoBack).not.toHaveBeenCalled();
     expect(screen.getByText(loc.lnurl_auth.authenticate)).toBeTruthy();
+  });
+
+  it('goes back and alerts when a lightning.space wallet is the only off-chain wallet', () => {
+    const lds = makeOffchainWallet({ getID: () => 'lds-only', type: 'lightningLdsWallet' });
+    mockParams = { walletID: 'lds-only', lnurl: DFX_LOGIN_LNURL };
+    mockWallets = [lds];
+    renderScreen();
+
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+    expect(scheduledAlertTimeouts).toHaveLength(1);
+    act(() => {
+      scheduledAlertTimeouts[0]();
+    });
+    expect(Alert.alert).toHaveBeenCalledWith(expect.any(String), loc.wallets.add_ln_wallet_first);
+    expect(lds.authenticate).not.toHaveBeenCalled();
+  });
+
+  it('uses the Spark wallet, not a lightning.space wallet listed before it', async () => {
+    const lds = makeOffchainWallet({ getID: () => 'lds-first', type: 'lightningLdsWallet' });
+    const spark = {
+      getID: () => 'spark-1',
+      chain: Chain.OFFCHAIN,
+      type: 'sparkWallet',
+      getSparkAddress: jest.fn().mockResolvedValue('spark1address'),
+      signCompactMessage: jest.fn().mockResolvedValue('compact-sig'),
+    };
+    const authenticateSigned = jest.spyOn(Lnurl.prototype, 'authenticateSigned').mockResolvedValue(undefined);
+    // A DFX login started from the lightning.space wallet still goes to Spark.
+    mockParams = { walletID: 'lds-first', lnurl: DFX_LOGIN_LNURL };
+    mockWallets = [lds, spark];
+    const screen = renderScreen();
+
+    fireEvent.press(screen.getByText(loc.lnurl_auth.authenticate));
+
+    await waitFor(() => screen.getByTestId('SuccessView'));
+    expect(spark.signCompactMessage).toHaveBeenCalledWith('dfx-login:spark1address');
+    expect(lds.authenticate).not.toHaveBeenCalled();
+    authenticateSigned.mockRestore();
   });
 
   it('still goes back when lnurl is missing and no Lightning wallet is available', () => {

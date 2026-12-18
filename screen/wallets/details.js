@@ -44,6 +44,8 @@ import { SparkWallet } from '../../class/wallets/spark-wallet';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useWalletContext } from '../../contexts/wallet.context';
 import { reportError } from '../../helpers/errors';
+import { isRetiredLdsWallet } from '../../helpers/lightning-wallet';
+import RetiredLdsNotice from '../../components/RetiredLdsNotice';
 
 const prompt = require('../../helpers/prompt');
 
@@ -425,6 +427,7 @@ const WalletDetails = () => {
       ) : (
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View>
+            {isRetiredLdsWallet(wallet) && <RetiredLdsNotice />}
             <BlueCard style={styles.address}>
               <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
 

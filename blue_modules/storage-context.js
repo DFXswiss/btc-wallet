@@ -11,7 +11,7 @@ const BlueApp = require('../BlueApp');
 const BlueElectrum = require('./BlueElectrum');
 const currency = require('../blue_modules/currency');
 const A = require('../blue_modules/analytics');
-const { rollbackWalletIfSaveFailed } = require('./storage-context-helpers');
+const { rollbackWalletIfSaveFailed, snapshotWalletRefreshState, runWalletExclusive } = require('./storage-context-helpers');
 
 const _lastTimeTriedToRefetchWallet = {}; // hashmap of timestamps we _started_ refetching some wallet
 
@@ -203,37 +203,75 @@ export const BlueStorageProvider = ({ children }) => {
     [saveToDisk],
   );
 
-  const refreshAllWalletTransactions = useCallback(async () => {
+  // A refresh that is asked for while one runs joins the running one instead of starting a
+  // second chain on the same wallet objects.
+  const refreshAllInFlight = useRef(null);
+
+  const runRefreshAllWalletTransactions = useCallback(async () => {
     if (!BlueApp.wallets.length) return;
 
-    let noErr = true;
+    // Each wallet is refreshed on its own: one failing wallet (e.g. an unreachable LNDhub
+    // server) must not keep the others from being saved and shown. The refresh counts as
+    // successful, and is saved and stamped in lastSuccessfulBalanceRefresh, when at least one
+    // wallet refreshed. The stamp has two readers: revalidateBalancesInterval restarts the loop
+    // when it is older than 40 s (restarting cannot repair a wallet whose server is gone), and
+    // the Electrum settings show it as "Last Connection". When every wallet fails, nothing is
+    // saved or stamped, as before. For a wallet that fails, the transaction caches its
+    // fetchBalance dropped and that are still missing or empty are put back with their old balances,
+    // so the save does not persist new balances next to an emptied cache; they are marked and
+    // refetched on the next refresh (see snapshotWalletRefreshState).
+    let anySucceeded = false;
     try {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.ALL);
 
       await BlueElectrum.waitTillConnected();
       await BlueApp.fetchSenderPaymentCodes();
 
-      await Promise.all(
-        BlueApp.wallets.map(async wallet => {
-          await wallet.fetchBalance();
-          await wallet.fetchTransactions();
-          if (wallet.fetchPendingTransactions) {
-            await wallet.fetchPendingTransactions();
-          }
-          if (wallet.fetchUserInvoices) {
-            await wallet.fetchUserInvoices();
-          }
-        }),
+      const results = await Promise.allSettled(
+        BlueApp.wallets.map(wallet =>
+          runWalletExclusive(wallet, async () => {
+            const refresh = snapshotWalletRefreshState(wallet);
+            try {
+              await wallet.fetchBalance();
+              await wallet.fetchTransactions();
+              if (wallet.fetchPendingTransactions) {
+                await wallet.fetchPendingTransactions();
+              }
+              if (wallet.fetchUserInvoices) {
+                await wallet.fetchUserInvoices();
+              }
+            } catch (err) {
+              refresh.restore();
+              throw err;
+            }
+            refresh.done();
+          }),
+        ),
       );
-      setLastSuccessfulBalanceRefresh(Date.now());
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          console.warn(`refreshAllWalletTransactions: wallet index ${index} failed, retrying on next interval`, result.reason);
+        }
+      });
+      anySucceeded = results.some(result => result.status === 'fulfilled');
+      if (anySucceeded) setLastSuccessfulBalanceRefresh(Date.now());
     } catch (err) {
-      noErr = false;
+      anySucceeded = false;
       console.warn('refreshAllWalletTransactions: failed, retrying on next interval', err);
     } finally {
       setWalletTransactionUpdateStatus(WalletTransactionsStatus.NONE);
     }
-    if (noErr) await saveToDisk(); // caching
+    if (anySucceeded) await saveToDisk(); // caching
   }, [saveToDisk, setLastSuccessfulBalanceRefresh]);
+
+  const refreshAllWalletTransactions = useCallback(() => {
+    if (refreshAllInFlight.current) return refreshAllInFlight.current;
+    const run = runRefreshAllWalletTransactions().finally(() => {
+      refreshAllInFlight.current = null;
+    });
+    refreshAllInFlight.current = run;
+    return run;
+  }, [runRefreshAllWalletTransactions]);
 
   const fetchAndSaveWalletTransactions = useCallback(
     async walletID => {
@@ -250,8 +288,31 @@ export const BlueStorageProvider = ({ children }) => {
         _lastTimeTriedToRefetchWallet[walletID] = +new Date();
 
         await BlueElectrum.waitTillConnected();
-        await BlueApp.fetchWalletBalances(index);
-        await BlueApp.fetchWalletTransactions(index);
+        const target = BlueApp.wallets[index];
+        // The fetch helpers take an index. The lock can wait for a whole refresh chain, during
+        // which the wallets can be reordered or deleted, so the index of the locked wallet is
+        // resolved again right before each call (each helper reads BlueApp.wallets[index] before
+        // its first await) and the chain fetches the same wallet it snapshotted.
+        const indexOfTarget = () => {
+          if (!target) return index;
+          const current = BlueApp.wallets.indexOf(target);
+          if (current === -1) throw new Error('wallet was removed during the refresh');
+          return current;
+        };
+        const chain = async () => {
+          if (target && !BlueApp.wallets.includes(target)) return; // removed while waiting for the lock
+          const refresh = target ? snapshotWalletRefreshState(target) : null;
+          try {
+            await BlueApp.fetchWalletBalances(indexOfTarget());
+            await BlueApp.fetchWalletTransactions(indexOfTarget());
+          } catch (err) {
+            // Not saved here, but a later save must not persist the caches fetchBalance dropped.
+            if (refresh) refresh.restore();
+            throw err;
+          }
+          if (refresh) refresh.done();
+        };
+        await (target ? runWalletExclusive(target, chain) : chain());
       } catch (err) {
         noErr = false;
         console.warn(`fetchAndSaveWalletTransactions: wallet index ${index} failed, retrying on next refresh`, err);
