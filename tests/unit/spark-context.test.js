@@ -2323,3 +2323,317 @@ describe('SparkContextProvider', () => {
     alert.mockRestore();
   });
 });
+
+describe('SparkContextProvider after a change of the LNURL domain', () => {
+  const Config = require('react-native-config').default;
+  const OLD_NAME = 'oldname';
+  const OLD_ADDRESS = `${OLD_NAME}@old.example`;
+
+  beforeEach(() => {
+    Config.BREEZ_LNURL_DOMAIN = 'new.example';
+    mockSdk.registerLightningAddress.mockImplementation(async ({ username }) => ({
+      lightningAddress: `${username}@new.example`,
+      username,
+      description: loc.wallets.lightning_spark_wallet_label,
+    }));
+  });
+
+  afterEach(() => {
+    delete Config.BREEZ_LNURL_DOMAIN;
+  });
+
+  function storedWallet(identityPubkey, lnAddress) {
+    const wallet = stubSparkMethods(SparkWallet.create(identityPubkey));
+    wallet.lnAddress = lnAddress;
+    return wallet;
+  }
+
+  it('stops showing a stored address of the old domain at once and registers the same name after the first sync', async () => {
+    // The SDK's startup recovery on the new domain found no address and cleared its cache.
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    const existing = storedWallet('moved-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await waitFor(() => expect(saveToDisk).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, undefined);
+    expect(mockSdk.registerLightningAddress).not.toHaveBeenCalled();
+
+    await emitSynced();
+    await waitFor(() => assert.strictEqual(existing.lnAddress, `${OLD_NAME}@new.example`));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls[0][0]).toEqual({ username: OLD_NAME });
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledTimes(1);
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledWith({
+      username: OLD_NAME,
+      description: loc.wallets.lightning_spark_wallet_label,
+    });
+  });
+
+  it('drops a stored address of the old domain when the wallet loads, even when the connect fails', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockConnect.mockRejectedValue(new Error('offline'));
+    const existing = storedWallet('offline-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, undefined);
+    expect(saveToDisk).toHaveBeenCalled();
+    alert.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('keeps the old name in the saved wallet, so a restart still registers it first', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockConnect.mockRejectedValueOnce(new Error('offline'));
+    const existing = storedWallet('restart-pk', OLD_ADDRESS);
+    const first = renderWith([hdWallet, existing]);
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, undefined);
+    first.unmount();
+
+    // The app restarts with the wallet as it was saved; the SDK cache on the new domain is empty.
+    const reloaded = stubSparkMethods(SparkWallet.fromJson(JSON.stringify(existing)));
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    renderWith([hdWallet, reloaded]);
+    await emitSynced();
+
+    await waitFor(() => assert.strictEqual(reloaded.lnAddress, `${OLD_NAME}@new.example`));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls[0][0]).toEqual({ username: OLD_NAME });
+    assert.strictEqual(reloaded.movedLnAddressName, undefined);
+    alert.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('saves the old name the SDK still caches on a wallet created without a sync, so a restart registers it first', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSync.mockRejectedValueOnce(new Error('offline'));
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    const first = renderWith([hdWallet]);
+    await waitFor(() => assert.ok(latestCtx));
+    let created;
+    await act(async () => {
+      created = await latestCtx.createSparkWallet();
+    });
+    assert.ok(created);
+    assert.strictEqual(created.lnAddress, undefined);
+    expect(mockSdk.registerLightningAddress).not.toHaveBeenCalled();
+    first.unmount();
+
+    // On the next start the SDK recovery on the new domain has emptied its cache.
+    const reloaded = stubSparkMethods(SparkWallet.fromJson(JSON.stringify(created)));
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    renderWith([hdWallet, reloaded]);
+    await emitSynced();
+
+    await waitFor(() => assert.strictEqual(reloaded.lnAddress, `${OLD_NAME}@new.example`));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls[0][0]).toEqual({ username: OLD_NAME });
+    alert.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('saves the old name the SDK still caches before a refresh registers, so a failed registration keeps it', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    mockSdk.checkLightningAddressAvailable.mockRejectedValue(new Error('server down'));
+    const existing = storedWallet('cache-only-pk', undefined);
+    renderWith([hdWallet, existing]);
+    await emitSynced();
+    await waitFor(() => expect(mockSdk.checkLightningAddressAvailable).toHaveBeenCalled());
+
+    assert.strictEqual(existing.lnAddress, undefined);
+    assert.strictEqual(existing.movedLnAddressName, OLD_NAME);
+    expect(saveToDisk).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('drops a stored address of the old domain in a refresh whose first fetch fails, and registers under its name later', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    const existing = storedWallet('fetch-pk', undefined);
+    existing.fetchBalance = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+    renderWith([hdWallet, existing]);
+    await waitFor(() => expect(existing.fetchBalance).toHaveBeenCalledTimes(1));
+    saveToDisk.mockClear();
+
+    // The address arrives after load (e.g. an older stored record), then the next refresh fails early.
+    existing.lnAddress = OLD_ADDRESS;
+    existing.fetchBalance.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await mockConnect.lastOnEvent({ tag: SdkEvent_Tags.PaymentSucceeded });
+    });
+    assert.strictEqual(existing.lnAddress, undefined);
+    expect(saveToDisk).toHaveBeenCalledTimes(1);
+
+    await emitSynced();
+    await waitFor(() => assert.strictEqual(existing.lnAddress, `${OLD_NAME}@new.example`));
+    warn.mockRestore();
+  });
+
+  it('does not take an address the SDK still caches from the old domain', async () => {
+    // Startup recovery could not reach the new domain, so the SDK cache still holds the old address.
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    const existing = storedWallet('cached-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await waitFor(() => expect(saveToDisk).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, undefined);
+
+    await emitSynced();
+    await waitFor(() => assert.strictEqual(existing.lnAddress, `${OLD_NAME}@new.example`));
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledWith({
+      username: OLD_NAME,
+      description: loc.wallets.lightning_spark_wallet_label,
+    });
+  });
+
+  it('takes the address the SDK recovered on the configured domain without registering', async () => {
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: `${OLD_NAME}@new.example` });
+    const existing = storedWallet('recovered-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await waitFor(() => assert.strictEqual(existing.lnAddress, `${OLD_NAME}@new.example`));
+    await emitSynced();
+    expect(mockSdk.registerLightningAddress).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the derived names when the old name is taken on the configured domain', async () => {
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    mockSdk.checkLightningAddressAvailable.mockImplementation(async ({ username }) => username !== OLD_NAME);
+    const existing = storedWallet('taken-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await emitSynced();
+    await waitFor(() => assert.strictEqual(existing.lnAddress, `${expectedUsername('taken-pk')}@new.example`));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls.map(([req]) => req.username)).toEqual([
+      OLD_NAME,
+      expectedUsername('taken-pk'),
+    ]);
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries every name once when the old name is one of the derived ones', async () => {
+    const derivedSecond = expectedUsername('suffix-pk', 1);
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    mockSdk.checkLightningAddressAvailable.mockResolvedValue(false);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const existing = storedWallet('suffix-pk', `${derivedSecond}@old.example`);
+    renderWith([hdWallet, existing]);
+
+    await emitSynced();
+    await waitFor(() => expect(mockSdk.checkLightningAddressAvailable).toHaveBeenCalledTimes(5));
+    const tried = mockSdk.checkLightningAddressAvailable.mock.calls.map(([req]) => req.username);
+    assert.strictEqual(tried[0], derivedSecond);
+    assert.strictEqual(new Set(tried).size, 5);
+    assert.strictEqual(existing.lnAddress, undefined);
+    warn.mockRestore();
+  });
+
+  it('does not give the old name of a replaced wallet to the next Spark identity', async () => {
+    const previous = storedWallet('previous-pk', OLD_ADDRESS);
+    const next = SparkWallet.create('next-pk');
+    next.fetchBalance = jest.fn().mockResolvedValue(undefined);
+    next.fetchTransactions = jest.fn().mockResolvedValue(undefined);
+    next.fetchUserInvoices = jest.fn().mockResolvedValue(undefined);
+    let releaseLookup;
+    mockSdk.getLightningAddress.mockImplementationOnce(() => new Promise(resolve => (releaseLookup = resolve)));
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    const setWalletsRef = { current: null };
+    function Harness() {
+      const [wallets, setWallets] = React.useState([hdWallet, previous]);
+      React.useEffect(() => {
+        setWalletsRef.current = setWallets;
+      }, [setWallets]);
+      return (
+        <BlueStorageContext.Provider value={{ wallets, walletsInitialized: true, addAndSaveWallet, saveToDisk, deleteWallet }}>
+          <SparkContextProvider>
+            <Probe />
+          </SparkContextProvider>
+        </BlueStorageContext.Provider>
+      );
+    }
+    render(<Harness />);
+    await waitFor(() => expect(mockSdk.getLightningAddress).toHaveBeenCalledTimes(1));
+
+    // The wallet set swaps while the previous wallet's refresh still waits for its lookup.
+    const connects = mockConnect.mock.calls.length;
+    await act(async () => {
+      setWalletsRef.current([hdWallet, next]);
+    });
+    await waitFor(() => expect(mockConnect.mock.calls.length).toBeGreaterThan(connects));
+    await act(async () => {
+      releaseLookup(undefined);
+    });
+    await waitFor(() => assert.strictEqual(previous.lnAddress, undefined));
+
+    mockGetSessionIdentity.mockReturnValue('next-pk');
+    await emitSynced();
+    await waitFor(() => expect(mockSdk.registerLightningAddress).toHaveBeenCalledTimes(1));
+    expect(mockSdk.checkLightningAddressAvailable.mock.calls.map(([req]) => req.username)).not.toContain(OLD_NAME);
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledWith({
+      username: expectedUsername('next-pk'),
+      description: loc.wallets.lightning_spark_wallet_label,
+    });
+  });
+
+  it('keeps the old address hidden when registering on the configured domain fails', async () => {
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    mockSdk.registerLightningAddress.mockRejectedValue(new Error('register down'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const existing = storedWallet('failing-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await emitSynced();
+    // The old name, then the five derived names.
+    await waitFor(() => expect(mockSdk.registerLightningAddress).toHaveBeenCalledTimes(6));
+    expect(mockSdk.registerLightningAddress.mock.calls[0][0].username).toBe(OLD_NAME);
+    await act(async () => {
+      await mockConnect.lastOnEvent({ tag: SdkEvent_Tags.Synced });
+    });
+    assert.strictEqual(existing.lnAddress, undefined);
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledTimes(6);
+    warn.mockRestore();
+  });
+
+  it('keeps a stored address on the configured domain, whatever its case', async () => {
+    mockSdk.getLightningAddress.mockResolvedValue(undefined);
+    const existing = storedWallet('kept-pk', `${OLD_NAME}@New.Example`);
+    renderWith([hdWallet, existing]);
+
+    await emitSynced();
+    await waitFor(() => expect(saveToDisk).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, `${OLD_NAME}@New.Example`);
+    expect(mockSdk.registerLightningAddress).not.toHaveBeenCalled();
+  });
+
+  it('keeps any stored address when no LNURL domain is configured', async () => {
+    delete Config.BREEZ_LNURL_DOMAIN;
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    const existing = storedWallet('default-pk', OLD_ADDRESS);
+    renderWith([hdWallet, existing]);
+
+    await emitSynced();
+    await waitFor(() => expect(saveToDisk).toHaveBeenCalled());
+    assert.strictEqual(existing.lnAddress, OLD_ADDRESS);
+    expect(mockSdk.registerLightningAddress).not.toHaveBeenCalled();
+  });
+
+  it('registers on the configured domain under the old name when a new wallet finds an address of the old domain', async () => {
+    mockSdk.getLightningAddress.mockResolvedValue({ lightningAddress: OLD_ADDRESS });
+    renderWith([hdWallet]);
+    await waitFor(() => assert.ok(latestCtx));
+
+    let created;
+    await act(async () => {
+      created = await latestCtx.createSparkWallet();
+    });
+
+    assert.ok(created);
+    assert.strictEqual(created.lnAddress, `${OLD_NAME}@new.example`);
+    expect(mockSdk.registerLightningAddress).toHaveBeenCalledWith({
+      username: OLD_NAME,
+      description: loc.wallets.lightning_spark_wallet_label,
+    });
+  });
+});

@@ -722,11 +722,12 @@ describe('LNURL edge cases', function () {
       return new Lnurl(address);
     }
 
-    it.each(['lightning.space', 'dev.lightning.space'])('keeps a valid sparkAddress from the trusted domain %s', async host => {
+    it.each(['lightning.space', 'dev.lightning.space'])('drops a sparkAddress from %s and keeps its LNURL invoice path', async host => {
       const LN = payResponseFrom(`0123456789abcdef@${host}`, { sparkAddress });
       const payload = await LN.callLnurlPayService();
-      assert.strictEqual(payload.sparkAddress, sparkAddress);
-      assert.strictEqual(LN.getSparkAddress(), sparkAddress);
+      assert.strictEqual('sparkAddress' in payload, false);
+      assert.strictEqual(LN.getSparkAddress(), undefined);
+      assert.strictEqual(payload.callback, `https://${host}/lnurlp/0123456789abcdef/invoice`);
     });
 
     it('drops a sparkAddress from any other domain', async () => {
@@ -736,51 +737,68 @@ describe('LNURL edge cases', function () {
       assert.strictEqual(LN.getSparkAddress(), undefined);
     });
 
-    it.each(['alice@evil-lightning.space', 'alice@lightning.space.evil.com', 'alice@sub.lightning.space', 'alice@lightning.space.'])(
-      'drops a sparkAddress from the lookalike domain of %s',
-      async address => {
-        const LN = payResponseFrom(address, { sparkAddress });
+    describe('from a domain on the trust list', () => {
+      const TRUSTED = 'pay.example.com';
+      const freeDomains = require('../../helpers/freeLightningDomains');
+      const realTrustsSparkAddress = freeDomains.trustsSparkAddress;
+
+      beforeEach(() => {
+        jest.spyOn(freeDomains, 'trustsSparkAddress').mockImplementation(domain => realTrustsSparkAddress(domain, [TRUSTED]));
+      });
+
+      it('keeps a valid sparkAddress', async () => {
+        const LN = payResponseFrom(`0123456789abcdef@${TRUSTED}`, { sparkAddress });
+        const payload = await LN.callLnurlPayService();
+        assert.strictEqual(payload.sparkAddress, sparkAddress);
+        assert.strictEqual(LN.getSparkAddress(), sparkAddress);
+      });
+
+      it.each([`alice@evil-${TRUSTED}`, `alice@${TRUSTED}.evil.com`, `alice@sub.${TRUSTED}`, `alice@${TRUSTED}.`])(
+        'drops a sparkAddress from the lookalike domain of %s',
+        async address => {
+          const LN = payResponseFrom(address, { sparkAddress });
+          const payload = await LN.callLnurlPayService();
+          assert.strictEqual('sparkAddress' in payload, false);
+        },
+      );
+
+      it('drops a sparkAddress fetched without TLS', async () => {
+        const url = `http://${TRUSTED}/.well-known/lnurlp/0123456789abcdef`;
+        answerFrom(url, { sparkAddress });
+        const payload = await new Lnurl(Lnurl.encode(url)).callLnurlPayService();
+        assert.strictEqual('sparkAddress' in payload, false);
+      });
+
+      it('drops a sparkAddress when the request was redirected to another host', async () => {
+        answerFrom('https://example.com/.well-known/lnurlp/0123456789abcdef', { sparkAddress });
+        const payload = await new Lnurl(`0123456789abcdef@${TRUSTED}`).callLnurlPayService();
+        assert.strictEqual('sparkAddress' in payload, false);
+      });
+
+      it('drops a sparkAddress when the trusted host answered without TLS', async () => {
+        answerFrom(`http://${TRUSTED}/.well-known/lnurlp/0123456789abcdef`, { sparkAddress });
+        const payload = await new Lnurl(`0123456789abcdef@${TRUSTED}`).callLnurlPayService();
+        assert.strictEqual('sparkAddress' in payload, false);
+      });
+
+      it.each(['', undefined])('drops a sparkAddress when the response does not say where it came from (%p)', async url => {
+        answerFrom(url, { sparkAddress });
+        const payload = await new Lnurl(`0123456789abcdef@${TRUSTED}`).callLnurlPayService();
+        assert.strictEqual('sparkAddress' in payload, false);
+      });
+
+      it('drops a sparkAddress that is not a Spark address', async () => {
+        const LN = payResponseFrom(`0123456789abcdef@${TRUSTED}`, { sparkAddress: 'lnbc1notaspark' });
         const payload = await LN.callLnurlPayService();
         assert.strictEqual('sparkAddress' in payload, false);
-      },
-    );
+      });
 
-    it('drops a sparkAddress fetched from a trusted domain without TLS', async () => {
-      const url = 'http://dev.lightning.space/.well-known/lnurlp/0123456789abcdef';
-      answerFrom(url, { sparkAddress });
-      const payload = await new Lnurl(Lnurl.encode(url)).callLnurlPayService();
-      assert.strictEqual('sparkAddress' in payload, false);
-    });
-
-    it('drops a sparkAddress when the request was redirected to another host', async () => {
-      answerFrom('https://example.com/.well-known/lnurlp/0123456789abcdef', { sparkAddress });
-      const payload = await new Lnurl('0123456789abcdef@dev.lightning.space').callLnurlPayService();
-      assert.strictEqual('sparkAddress' in payload, false);
-    });
-
-    it('drops a sparkAddress when the trusted host answered without TLS', async () => {
-      answerFrom('http://dev.lightning.space/.well-known/lnurlp/0123456789abcdef', { sparkAddress });
-      const payload = await new Lnurl('0123456789abcdef@dev.lightning.space').callLnurlPayService();
-      assert.strictEqual('sparkAddress' in payload, false);
-    });
-
-    it.each(['', undefined])('drops a sparkAddress when the response does not say where it came from (%p)', async url => {
-      answerFrom(url, { sparkAddress });
-      const payload = await new Lnurl('0123456789abcdef@dev.lightning.space').callLnurlPayService();
-      assert.strictEqual('sparkAddress' in payload, false);
-    });
-
-    it('drops a sparkAddress that is not a Spark address', async () => {
-      const LN = payResponseFrom('0123456789abcdef@dev.lightning.space', { sparkAddress: 'lnbc1notaspark' });
-      const payload = await LN.callLnurlPayService();
-      assert.strictEqual('sparkAddress' in payload, false);
-    });
-
-    it('has no sparkAddress when the response carries none', async () => {
-      const LN = payResponseFrom('0123456789abcdef@dev.lightning.space', {});
-      const payload = await LN.callLnurlPayService();
-      assert.strictEqual('sparkAddress' in payload, false);
-      assert.strictEqual(LN.getSparkAddress(), undefined);
+      it('has no sparkAddress when the response carries none', async () => {
+        const LN = payResponseFrom(`0123456789abcdef@${TRUSTED}`, {});
+        const payload = await LN.callLnurlPayService();
+        assert.strictEqual('sparkAddress' in payload, false);
+        assert.strictEqual(LN.getSparkAddress(), undefined);
+      });
     });
   });
 });

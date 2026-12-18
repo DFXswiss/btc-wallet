@@ -23,6 +23,7 @@ import {
   type OnChainMnemonicWallet,
 } from '../spark-seed';
 import { applyOutgoingSdkEvent, getOutgoingPayment, subscribeOutgoingPayment, type OutgoingPayment } from '../outgoing-payment';
+import { isOnConfiguredLnurlDomain, lightningAddressName } from '../lightning-address-domain';
 
 const LIGHTNING_ADDRESS_USERNAME_LENGTH = 16;
 const LIGHTNING_ADDRESS_REGISTER_ATTEMPTS = 5;
@@ -60,13 +61,22 @@ async function syncBeforeCreate(): Promise<boolean> {
   }
 }
 
+/** The derived names in order; a name the wallet had on another LNURL domain goes first. */
+function lightningAddressCandidates(identityPubkey: string, preferredUsername?: string): string[] {
+  const derived = Array.from({ length: LIGHTNING_ADDRESS_REGISTER_ATTEMPTS }, (_, attempt) =>
+    lightningAddressUsername(identityPubkey, attempt),
+  );
+  if (!preferredUsername) return derived;
+  return [preferredUsername, ...derived.filter(name => name !== preferredUsername)];
+}
+
 async function registerLightningAddressOnce(
   identityPubkey: string,
   description: string,
   lease: SparkSessionLease,
+  preferredUsername?: string,
 ): Promise<string | undefined> {
-  for (let attempt = 0; attempt < LIGHTNING_ADDRESS_REGISTER_ATTEMPTS; attempt++) {
-    const username = lightningAddressUsername(identityPubkey, attempt);
+  for (const username of lightningAddressCandidates(identityPubkey, preferredUsername)) {
     const available = await lease.requireSdk().checkLightningAddressAvailable({ username });
     const sdk = lease.requireSdk();
     if (!available) continue;
@@ -179,8 +189,31 @@ function alertSparkStartFailure(e: unknown, retry: () => void): void {
 }
 
 // A function rather than an inline assignment: the React Compiler lint rejects mutating the wallet inside the provider.
-function writeLightningAddress(wallet: SparkWallet, address: string): void {
+function writeLightningAddress(wallet: SparkWallet, address: string | undefined): void {
   wallet.lnAddress = address;
+  // An address on the configured domain replaces the name the wallet had on another one.
+  if (address) wallet.movedLnAddressName = undefined;
+}
+
+function writeMovedLightningAddressName(wallet: SparkWallet, name: string): void {
+  wallet.movedLnAddressName = name;
+}
+
+/** A Lightning address on the configured LNURL domain; one on another domain is not served and counts as none. */
+function servedLightningAddress(address: string | undefined): string | undefined {
+  return address && isOnConfiguredLnurlDomain(address) ? address : undefined;
+}
+
+/**
+ * After BREEZ_LNURL_DOMAIN changed, the stored address can still name the old domain, which does not serve it:
+ * clears it and keeps its name on the wallet, saved with it, for the wallet's next registration. True when it cleared one.
+ */
+function dropOffDomainLightningAddress(wallet: SparkWallet): boolean {
+  if (!wallet.lnAddress || servedLightningAddress(wallet.lnAddress)) return false;
+  const oldName = lightningAddressName(wallet.lnAddress);
+  if (oldName) wallet.movedLnAddressName = oldName;
+  writeLightningAddress(wallet, undefined);
+  return true;
 }
 
 export function SparkContextProvider(props: PropsWithChildren): React.JSX.Element {
@@ -207,7 +240,12 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
   const refreshSparkWallet = useCallback(
     async (wallet?: SparkWallet) => {
       const target = wallet || sparkWalletRef.current;
-      if (!target || !isSparkSdkConnected()) return;
+      if (!target) return;
+      // Before any call that can fail, so an off-domain address is not shown while offline or after a failed fetch.
+      if (dropOffDomainLightningAddress(target)) {
+        await saveToDisk().catch((e: unknown) => console.warn('SparkContext: saving the cleared Lightning address failed', errorClass(e)));
+      }
+      if (!isSparkSdkConnected()) return;
       try {
         await target.fetchBalance();
         await target.fetchTransactions();
@@ -218,8 +256,19 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
         }
         const lnInfo = await lease.requireSdk().getLightningAddress();
         lease.assertLive();
-        if (lnInfo?.lightningAddress) {
-          writeLightningAddress(target, lnInfo.lightningAddress);
+        // The SDK cache can still name the old domain as well: it counts as none, and the wallet registers again
+        // on the configured domain, under the old name first.
+        const sdkAddress = servedLightningAddress(lnInfo?.lightningAddress);
+        if (!sdkAddress && !target.lnAddress && !target.movedLnAddressName) {
+          // A name only the SDK cache still holds is saved on the wallet, so it outlives a registration that does not finish.
+          const cachedName = lightningAddressName(lnInfo?.lightningAddress);
+          if (cachedName) {
+            writeMovedLightningAddressName(target, cachedName);
+            await saveToDisk();
+          }
+        }
+        if (sdkAddress) {
+          writeLightningAddress(target, sdkAddress);
         } else if (
           !target.lnAddress &&
           !lnAddressRegisterAttemptedRef.current &&
@@ -228,7 +277,12 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
         ) {
           lnAddressRegisterAttemptedRef.current = true;
           try {
-            const registered = await registerLightningAddressOnce(target.identityPubkey, loc.wallets.lightning_spark_wallet_label, lease);
+            const registered = await registerLightningAddressOnce(
+              target.identityPubkey,
+              loc.wallets.lightning_spark_wallet_label,
+              lease,
+              target.movedLnAddressName,
+            );
             lease.assertLive();
             if (registered) {
               writeLightningAddress(target, registered);
@@ -341,6 +395,11 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
       return;
     }
 
+    // A stored address of another LNURL domain is dropped when the wallet is loaded, before the connect can fail.
+    if (dropOffDomainLightningAddress(spark)) {
+      saveToDisk().catch((e: unknown) => console.warn('SparkContext: saving the cleared Lightning address failed', errorClass(e)));
+    }
+
     let cancelled = false;
     connectExistingSpark(() => cancelled);
 
@@ -404,13 +463,17 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
 
         // Lightning address is optional; a failed lookup or name conflict must not abort create.
         let lnAddress: string | undefined;
+        // Name of an address the SDK still caches from another LNURL domain; saved on the wallet until it registers again.
+        let movedName: string | undefined;
         try {
           const lnInfo = await session.getLightningAddress();
           lease.assertLive();
-          lnAddress = lnInfo?.lightningAddress;
+          // An address the SDK still caches from another LNURL domain is not served; register again under its name first.
+          lnAddress = servedLightningAddress(lnInfo?.lightningAddress);
+          if (!lnAddress) movedName = lightningAddressName(lnInfo?.lightningAddress);
           // Unsynced, the lookup may miss an address the seed already has, and registering would add a second one.
           if (!lnAddress && synced) {
-            lnAddress = await registerLightningAddressOnce(info.identityPubkey, loc.wallets.lightning_spark_wallet_label, lease);
+            lnAddress = await registerLightningAddressOnce(info.identityPubkey, loc.wallets.lightning_spark_wallet_label, lease, movedName);
           }
         } catch (e) {
           if (e instanceof SparkSessionStaleError) {
@@ -427,6 +490,7 @@ export function SparkContextProvider(props: PropsWithChildren): React.JSX.Elemen
         created.balance = Number(info.balanceSats);
         created.sourceWalletId = sourceId;
         created.sourceWalletLabel = sourceWallet.getLabel?.() || undefined;
+        if (!lnAddress && movedName) created.movedLnAddressName = movedName;
 
         await addAndSaveWallet(created);
         await refreshSparkWallet(created);
