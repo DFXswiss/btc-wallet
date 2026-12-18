@@ -1564,4 +1564,87 @@ describe('BlueStorageProvider', () => {
     expect(latestCtx.isElectrumDisabled).toBe(false);
     expect(latestCtx.walletTransactionUpdateStatus).toBe('w-1');
   });
+
+  // Consumers list these functions as effect dependencies (Transaction Status confirmation poll,
+  // Receive balance poll). A new identity on every 20s balance refresh resets their intervals.
+  it('keeps every context function identical across a balance refresh', async () => {
+    BlueApp.wallets = [makeWallet()];
+    await renderProvider();
+    const before = latestCtx;
+
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+
+    // the refresh did change state: new wallets array, new refresh timestamp, new context value
+    expect(BlueApp.saveToDisk).toHaveBeenCalled();
+    expect(latestCtx).not.toBe(before);
+    expect(latestCtx.wallets).not.toBe(before.wallets);
+
+    const functionNames = Object.keys(before).filter(key => typeof before[key] === 'function');
+    expect(functionNames).toEqual(expect.arrayContaining(['refreshAllWalletTransactions', 'fetchAndSaveWalletTransactions']));
+    for (const name of functionNames) {
+      expect({ name, same: latestCtx[name] === before[name] }).toEqual({ name, same: true });
+    }
+  });
+
+  it('keeps the context value identical when the provider re-renders without a state change', async () => {
+    const screen = await renderProvider();
+    const before = latestCtx;
+
+    screen.rerender(
+      <BlueStorageProvider>
+        <Probe />
+      </BlueStorageProvider>,
+    );
+
+    expect(latestCtx).toBe(before);
+  });
+
+  it('runs a fetchAndSaveWalletTransactions captured before a wallet was added against the current wallets', async () => {
+    await renderProvider();
+    const fetchAndSave = latestCtx.fetchAndSaveWalletTransactions;
+    const first = makeWallet();
+    const second = makeWallet();
+    await act(async () => {
+      latestCtx.addWallet(first);
+      latestCtx.addWallet(second);
+    });
+    BlueApp.fetchWalletBalances.mockClear();
+    BlueApp.fetchWalletTransactions.mockClear();
+
+    await act(async () => {
+      await fetchAndSave(second.getID());
+    });
+
+    expect(latestCtx.fetchAndSaveWalletTransactions).toBe(fetchAndSave);
+    expect(BlueApp.fetchWalletBalances).toHaveBeenCalledWith(1);
+    expect(BlueApp.fetchWalletTransactions).toHaveBeenCalledWith(1);
+  });
+
+  it('runs a revalidateBalancesInterval captured before a refresh against the latest refresh time', async () => {
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1000000);
+    BlueApp.wallets = [makeWallet()];
+    BlueElectrum.isDisabled.mockResolvedValue(false);
+    await renderProvider();
+    const revalidate = latestCtx.revalidateBalancesInterval;
+
+    nowSpy.mockReturnValue(1100000);
+    await act(async () => {
+      await latestCtx.refreshAllWalletTransactions();
+    });
+    expect(latestCtx.lastSuccessfulBalanceRefresh).toBe(1100000);
+
+    // 20s after the latest refresh, 120s after mount: only a stale mount-time value would restart
+    nowSpy.mockReturnValue(1120000);
+    global.setInterval.mockClear();
+    NetInfo.fetch.mockClear();
+    await act(async () => {
+      await revalidate();
+    });
+
+    expect(latestCtx.revalidateBalancesInterval).toBe(revalidate);
+    expect(NetInfo.fetch).not.toHaveBeenCalled();
+    expect(global.setInterval).not.toHaveBeenCalled();
+  });
 });
