@@ -121,9 +121,12 @@ const LNDReceive = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [walletID]);
 
+  // Spark clears a Lightning address that is not on the configured LNURL domain; an open screen then falls back to the Spark address.
+  const walletLnAddress = wallet?.lnAddress;
+
   useEffect(() => {
     if (!isSpark || !wallet) return;
-    if (wallet.lnAddress) {
+    if (walletLnAddress) {
       setIsSparkAddressLoading(false);
       return;
     }
@@ -157,7 +160,7 @@ const LNDReceive = () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSpark, wallet, walletID, isSparkConnected, sparkAddressRetry]);
+  }, [isSpark, wallet, walletID, walletLnAddress, isSparkConnected, sparkAddressRetry]);
 
   const cancelInvoicePolling = () => {
     pollGeneration.current += 1;
