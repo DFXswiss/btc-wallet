@@ -16,11 +16,10 @@ name: Release
 #   iOS:     APP_STORE_CONNECT_KEY, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
 #            MATCH_SSH_KEY (deploy key for the certs repo), MATCH_PASSWORD
 #   Android: PLAY_STORE_JSON_BASE64, KEYSTORE_*, TRANSPARENCY_*
-#   Both:    SENTRY_AUTH_TOKEN (required: a missing token fails the release
-#            intentionally, rather than silently shipping without crash
-#            symbolication - see the explicit guards in each Fastfile/script).
-#            SENTRY_URL/ORG/PROJECT aren't secrets but are just as required -
-#            sentry-cli needs all four together to know where to upload.
+#   Both:    SENTRY_AUTH_TOKEN, SENTRY_URL/ORG/PROJECT: the Sentry server is
+#            retired, so uploads are disabled with SENTRY_DISABLE_AUTO_UPLOAD.
+#            The variables are still passed (the Fastfile/script guards check
+#            them) but unused.
 #            BREEZ_API_KEY (required: baked into the binary via a generated
 #            overlay .env; a missing key fails the release).
 
@@ -134,6 +133,9 @@ jobs:
         working-directory: ios
         env:
           NEW_VERSION: ${{ github.ref_name }}
+          # The Sentry server is retired: uploads are disabled so the build
+          # does not try to reach it.
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_URL: https://sentry.dfxserve.com/
           SENTRY_ORG: sentry
@@ -189,6 +191,9 @@ jobs:
           TRANSPARENCY_KEYSTORE_HEX: ${{ secrets.TRANSPARENCY_KEYSTORE_HEX }}
           TRANSPARENCY_PASSWORD: ${{ secrets.TRANSPARENCY_PASSWORD }}
           TRANSPARENCY_ALIAS: ${{ secrets.TRANSPARENCY_ALIAS }}
+          # The Sentry server is retired: uploads are disabled so the build
+          # does not try to reach it.
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_URL: https://sentry.dfxserve.com/
           SENTRY_ORG: sentry

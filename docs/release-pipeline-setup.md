@@ -50,14 +50,14 @@ These already exist (used by `build-release-apk.yml`). The new pipeline reuses t
 (For reference, the `*_HEX` ones are `xxd -plain keystore.jks`.)
 
 ### Crash reporting (Sentry)
-Used by both platforms' Release-configuration builds to upload debug symbols / source
-maps (`docs/crash-reports.md` covers the app-side setup). A missing/empty value fails
-the build intentionally — see the guards in `scripts/build-release-apk.sh` and
-`ios/fastlane/Fastfile`.
-| Secret / value | What it is | Where to get it |
-| --- | --- | --- |
-| `SENTRY_AUTH_TOKEN` (secret) | Auth token for `sentry-cli` uploads. | `sentry.dfxserve.com` → **Settings → Auth Tokens** (org-level if available), scopes `project:releases`, `project:read`, `org:read`. |
-| `SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT` (plain values, not secrets) | Where to upload to — `sentry-cli` defaults to `sentry.io` without these. | Already fixed for this self-hosted instance/project: `https://sentry.dfxserve.com/`, `sentry`, `btc-taro`. Set as **variables**, or plain `env:` values as the existing workflows already do. |
+The Sentry server is retired. The release workflows set `SENTRY_DISABLE_AUTO_UPLOAD=true`,
+so no build uploads debug symbols or source maps any more. The variables below are
+still passed, and the guards in `scripts/build-release-apk.sh` and `ios/fastlane/Fastfile`
+still check that they are set, but nothing uses them.
+| Secret / value | What it is |
+| --- | --- |
+| `SENTRY_AUTH_TOKEN` (secret) | Former auth token for `sentry-cli` uploads; unused. |
+| `SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT` (plain values, not secrets) | Former upload target, plain `env:` values in the workflows; unused. |
 
 ### Spark Lightning (Breez)
 Used by both platforms' Release-configuration builds (`release.yml` iOS + Android,

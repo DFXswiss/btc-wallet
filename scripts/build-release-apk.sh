@@ -9,13 +9,10 @@ set -euo pipefail
 #   TRANSPARENCY_KEYSTORE_HEX hex-encoded code transparency keystore
 #   TRANSPARENCY_PASSWORD
 #   TRANSPARENCY_ALIAS
-#   SENTRY_AUTH_TOKEN         required so the release build fails loud instead of
-#                             silently shipping without crash symbolication
-#   SENTRY_URL, SENTRY_ORG, SENTRY_PROJECT
-#                             not secrets, but sentry-cli needs all three to know
-#                             where to upload - without them it defaults to
-#                             sentry.io and fails with "An organization ID or
-#                             slug is required"
+#   SENTRY_AUTH_TOKEN, SENTRY_URL, SENTRY_ORG, SENTRY_PROJECT
+#                             still checked below but unused: the Sentry server
+#                             is retired and the callers disable uploads with
+#                             SENTRY_DISABLE_AUTO_UPLOAD=true
 #   BREEZ_API_KEY             baked into the binary via a generated overlay .env
 #                             (ENVFILE); never written to a tracked .env file
 #

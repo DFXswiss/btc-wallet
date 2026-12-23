@@ -11,9 +11,9 @@ def get_api_key
 end
 
 # Every lane that builds the Release configuration hits the Xcode "Upload Debug
-# Symbols to Sentry" build phase unconditionally. Fail fast with a clear message
-# here instead of deep inside that build phase, which fails the whole build on
-# any of these missing anyway but with a much less obvious error.
+# Symbols to Sentry" build phase. The Sentry server is retired and the workflows
+# set SENTRY_DISABLE_AUTO_UPLOAD=true, so that phase uploads nothing; this check
+# still requires the variables, which are passed but unused.
 def require_sentry_env!
   %w[SENTRY_AUTH_TOKEN SENTRY_URL SENTRY_ORG SENTRY_PROJECT].each do |var|
     UI.user_error!("#{var} is required for a Release-configuration build") if ENV.fetch(var, "").empty?
