@@ -1,21 +1,29 @@
 name: Deploy (develop)
 
-# On every merge to develop: build a signed Android APK and upload it as a
-# workflow artifact for quick install/testing. iOS TestFlight and the versioned
+# Every night on develop (and by hand): build a signed Android APK so the
+# assemble path stays green. A signed release build takes longer than 10
+# minutes, and every run that a push starts must end within 10 minutes, so a
+# merge to develop no longer starts it; the nightly run checks the state of
+# develop instead. iOS TestFlight and the versioned
 # store releases are owned by the tag flow (auto-tag.yml -> release.yml); this
 # workflow intentionally does not build iOS to avoid a duplicate TestFlight upload.
 #
 # Required repository secrets:
 #   KEYSTORE_FILE_HEX, KEYSTORE_PASSWORD, KEYSTORE_KEY_PASSWORD, KEYSTORE_ALIAS
+#   SENTRY_AUTH_TOKEN (SENTRY_URL/ORG/PROJECT are plain values below): the
+#   Sentry server is retired, so uploads are disabled with
+#   SENTRY_DISABLE_AUTO_UPLOAD. The variables are still passed but unused.
+#   BREEZ_API_KEY (required: baked into the APK via a generated overlay .env).
 
 on:
-  push:
-    branches: [develop]
+  schedule:
+    # Scheduled runs use the default branch, develop.
+    - cron: '43 2 * * *'
   workflow_dispatch:
 
 concurrency:
   group: deploy-develop
-  cancel-in-progress: false # let each merge's APK build finish
+  cancel-in-progress: false # let each APK build finish
 
 permissions:
   contents: read
@@ -29,12 +37,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -48,20 +58,36 @@ jobs:
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           BUILD_NUMBER: ${{ github.run_number }}
+          # The Sentry server is retired: uploads are disabled so the build
+          # does not try to reach it.
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_URL: https://sentry.dfxserve.com/
+          SENTRY_ORG: sentry
+          SENTRY_PROJECT: btc-taro
+          BREEZ_API_KEY: ${{ secrets.BREEZ_API_KEY }}
         run: |
           set -euo pipefail
+          for var in SENTRY_AUTH_TOKEN SENTRY_URL SENTRY_ORG SENTRY_PROJECT BREEZ_API_KEY; do
+            [ -n "${!var:-}" ] || { echo "Missing required env: $var" >&2; exit 1; }
+          done
+          cleanup() {
+            for f in "${KS:-}" "${BREEZ_ENVFILE:-}"; do
+              [ -n "$f" ] && [ -f "$f" ] || continue
+              if command -v shred &>/dev/null; then shred -u "$f"; else rm -f "$f"; fi
+            done
+          }
+          trap cleanup EXIT INT TERM
           KS="$(mktemp /tmp/app-signing.XXXXXX.keystore)"; chmod 600 "$KS"
-          trap 'shred -u "$KS" 2>/dev/null || rm -f "$KS"' EXIT
+          BREEZ_ENVFILE="$(mktemp /tmp/breez-env.XXXXXX)"; chmod 600 "$BREEZ_ENVFILE"
+          # .env.prd has no trailing newline; leading \n keeps BREEZ_API_KEY on its own line.
+          cp .env.prd "$BREEZ_ENVFILE"
+          printf '\nBREEZ_API_KEY=%s\n' "$BREEZ_API_KEY" >> "$BREEZ_ENVFILE"
           printf '%s' "$KEYSTORE_FILE_HEX" | xxd -plain -revert > "$KS"
           cd android
-          ./gradlew assembleRelease \
+          ENVFILE="$BREEZ_ENVFILE" ./gradlew assembleRelease \
             -PMYAPP_UPLOAD_STORE_FILE="$KS" \
             -PMYAPP_UPLOAD_KEY_ALIAS="$KEYSTORE_ALIAS" \
             -PMYAPP_UPLOAD_STORE_PASSWORD="$KEYSTORE_PASSWORD" \
             -PMYAPP_UPLOAD_KEY_PASSWORD="$KEYSTORE_KEY_PASSWORD" \
             -PMYAPP_VERSION_CODE="$BUILD_NUMBER"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dfx-bitcoin-develop-${{ github.run_number }}
-          path: android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
