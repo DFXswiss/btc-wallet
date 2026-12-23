@@ -1,15 +1,13 @@
 name: Store metadata sync
 
 # Push store-listing changes (texts + screenshots) WITHOUT cutting a new build.
-# Fires when metadata changes land on develop, or on demand for one/both stores.
+# Started by hand for one or both stores (Actions -> Store metadata sync -> Run
+# workflow on develop, or `gh workflow run store-metadata.yml --ref develop -f
+# platform=both`) after metadata changes landed on develop. The App Store sync
+# needs a macOS runner and can take up to 25 minutes, and every run that a push
+# starts must end within 10 minutes, so a push to develop no longer starts it.
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - 'ios/fastlane/metadata/**'
-      - 'ios/fastlane/screenshots/**'
-      - 'android/fastlane/metadata/**'
   workflow_dispatch:
     inputs:
       platform:
@@ -31,18 +29,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Reject FIXME placeholders + enforce character limits
         run: bash scripts/check-store-metadata.sh
 
   ios:
     needs: preflight
-    if: ${{ github.event_name == 'push' || github.event.inputs.platform == 'ios' || github.event.inputs.platform == 'both' }}
+    if: ${{ inputs.platform == 'ios' || inputs.platform == 'both' }}
+    # macOS is required here: fastlane deliver runs on the Apple toolchain.
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -59,12 +62,14 @@ jobs:
 
   android:
     needs: preflight
-    if: ${{ github.event_name == 'push' || github.event.inputs.platform == 'android' || github.event.inputs.platform == 'both' }}
+    if: ${{ inputs.platform == 'android' || inputs.platform == 'both' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true

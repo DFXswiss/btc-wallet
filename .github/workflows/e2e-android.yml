@@ -3,14 +3,13 @@ name: Tests e2e Android
 # Detox on an Android emulator against a release build. Not a required check yet.
 # Suites whose inputs are missing fail instead of skipping. Nothing is broadcast.
 #
-# When it runs (a run takes about an hour, so not on every push):
-# detox: pull requests that are not drafts, on every push and when marked ready; a draft only with
-#   the ci:full label. Manual start: Run workflow on the branch.
-# detox-funded: only on request, because it moves real sats: adding the e2e:funded label starts one
-#   run (remove and add it again for another), or Run workflow with funded checked. Pushes never
-#   start it.
-# Neither job runs for pull requests from forks. A pull request that changes only Markdown or docs/
-#   starts no run at all, not even through a label; use Run workflow for it.
+# When it runs: only when started by hand (Actions -> Tests e2e Android -> Run workflow on the
+#   branch, or `gh workflow run e2e-android.yml --ref <branch>`). A run takes about an hour, and
+#   every run that a pull request or a push starts must end within 10 minutes, so there is no
+#   pull_request and no push trigger. Only people with write access can start it, and only on a
+#   branch of this repository, so code from a fork never reaches these jobs or their secrets.
+# detox: every manual run.
+# detox-funded: only with funded checked, because it moves real sats.
 #
 # detox: suites without funds (on-chain, wallet details and addresses, transaction history, scan,
 #   deep links, entropy, import discovery, multisig create, sign and import, settings, encrypted
@@ -25,11 +24,6 @@ name: Tests e2e Android
 #   the run. One funded run at a time, and a newer run waits instead of cancelling it, because every
 #   run shares the same wallets. No artifacts, no retries.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   workflow_dispatch:
     inputs:
       funded:
@@ -42,13 +36,6 @@ permissions:
 
 jobs:
   detox:
-    # Pull requests from forks get no secrets, so the Spark suite could only fail there.
-    if: >
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-        ((github.event.action == 'labeled' && github.event.label.name == 'ci:full') ||
-          (github.event.action != 'labeled' &&
-            (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')))))
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     concurrency:
@@ -56,7 +43,9 @@ jobs:
       cancel-in-progress: true
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/detox-build
         with:
@@ -76,7 +65,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front none -partition-size 4096
           script: ./tests/e2e/run-ci.sh unfunded "${{ github.workspace }}/artifacts"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: detox-artifacts
@@ -84,11 +73,7 @@ jobs:
           retention-days: 7
 
   detox-funded:
-    # Never for pull requests from forks, even though GitHub withholds secrets from them anyway.
-    if: >
-      (github.event_name == 'workflow_dispatch' && inputs.funded) ||
-      (github.event.action == 'labeled' && github.event.label.name == 'e2e:funded' &&
-        github.event.pull_request.head.repo.full_name == github.repository)
+    if: inputs.funded
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: e2e-funded
@@ -97,7 +82,9 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/detox-build
         with:
