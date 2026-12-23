@@ -10,9 +10,9 @@ name: Deploy (develop)
 #
 # Required repository secrets:
 #   KEYSTORE_FILE_HEX, KEYSTORE_PASSWORD, KEYSTORE_KEY_PASSWORD, KEYSTORE_ALIAS
-#   SENTRY_AUTH_TOKEN (required: a missing token fails this build intentionally,
-#   rather than silently shipping without crash symbolication). SENTRY_URL/ORG/
-#   PROJECT aren't secrets (see below) but sentry-cli needs all of it together.
+#   SENTRY_AUTH_TOKEN (SENTRY_URL/ORG/PROJECT are plain values below): the
+#   Sentry server is retired, so uploads are disabled with
+#   SENTRY_DISABLE_AUTO_UPLOAD. The variables are still passed but unused.
 #   BREEZ_API_KEY (required: baked into the APK via a generated overlay .env).
 
 on:
@@ -58,6 +58,9 @@ jobs:
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           BUILD_NUMBER: ${{ github.run_number }}
+          # The Sentry server is retired: uploads are disabled so the build
+          # does not try to reach it.
+          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_URL: https://sentry.dfxserve.com/
           SENTRY_ORG: sentry
