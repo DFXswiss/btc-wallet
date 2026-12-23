@@ -355,13 +355,16 @@ afterEach(() => {
 });
 
 describe('wallet asset DFX services', () => {
-  it('shows External services for an LDS wallet and for Spark', () => {
+  it('shows External services for Spark, and the discontinued notice instead for an LDS wallet', () => {
     const sparkScreen = renderAsset(makeSpark('spark-asset-1'));
     expect(sparkScreen.getByText(loc.wallets.external_services)).toBeTruthy();
+    expect(sparkScreen.queryByTestId('RetiredLdsNotice')).toBeNull();
     sparkScreen.unmount();
 
     const ldsScreen = renderAsset(makeLds('lds-asset-1'));
-    expect(ldsScreen.getByText(loc.wallets.external_services)).toBeTruthy();
+    expect(ldsScreen.queryByText(loc.wallets.external_services)).toBeNull();
+    expect(ldsScreen.getByTestId('RetiredLdsNotice')).toBeTruthy();
+    expect(ldsScreen.getByText(loc.wallets.lds_retired_notice)).toBeTruthy();
   });
 });
 

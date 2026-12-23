@@ -77,10 +77,11 @@ describe('Spark to Spark payments', () => {
     await expectPaid(() => payFromApp(payerSparkAddress, { amount: AMOUNT_SATS, doubleTap: true }));
   });
 
-  it("pays another Spark user's Lightning address directly over Spark", async () => {
+  it("pays another Spark user's Lightning address through its LNURL invoice", async () => {
     const address = await lightningAddressOf(payer);
     await expectPaid(() => payFromApp(address, { amount: AMOUNT_SATS }));
+    // No domain is trusted to publish a sparkAddress, so the app pays the BOLT11 invoice of the LNURL callback.
     const [latest] = (await payer.listPayments({ typeFilter: ['receive'], limit: 1, sortAscending: false })).payments;
-    assert.strictEqual(latest.method, 'spark', `the payment reached the payer over ${latest.method}, not Spark`);
+    assert.strictEqual(latest.method, 'lightning', `the payment reached the payer over ${latest.method}, not the Lightning invoice`);
   });
 });

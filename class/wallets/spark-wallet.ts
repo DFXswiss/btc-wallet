@@ -198,6 +198,11 @@ export class SparkWallet extends AbstractWallet<SparkInvoiceRecord> {
   private static readonly LIST_PAYMENTS_MAX_PAGES = 100;
 
   lnAddress?: string;
+  /**
+   * Username of a Lightning address this wallet had on another LNURL domain, kept across restarts
+   * until it registers again on the configured domain; tried first there.
+   */
+  movedLnAddressName?: string;
   /** Spark address (spark1…) from receivePayment(SparkAddress). */
   sparkAddress?: string;
   identityPubkey?: string;

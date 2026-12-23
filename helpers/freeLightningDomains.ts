@@ -12,10 +12,15 @@ export const isInternalDomain = (domain: string) => {
   return internalDomains.some(d => domain.toLowerCase().includes(d));
 };
 
-/** Lightning-address domains whose LNURL-pay response may carry a `sparkAddress` the wallet pays directly. */
-export const trustsSparkAddress = (domain: string) => {
+/**
+ * Lightning-address domains whose LNURL-pay response may carry a `sparkAddress` the wallet pays directly.
+ * Empty: no trusted LNURL server publishes Spark addresses at the moment, so every Lightning address is paid
+ * through its LNURL invoice. A domain is added here explicitly once its server does.
+ */
+export const SPARK_ADDRESS_TRUSTED_DOMAINS: readonly string[] = [];
+
+export const trustsSparkAddress = (domain: string, trustedDomains: readonly string[] = SPARK_ADDRESS_TRUSTED_DOMAINS) => {
   if (!domain || typeof domain !== 'string') return false;
 
-  const trustedDomains = ['lightning.space', 'dev.lightning.space'];
   return trustedDomains.includes(domain.toLowerCase());
 };

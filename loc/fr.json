@@ -536,6 +536,8 @@
     "lightning_spark_source_missing": "Lightning appartient à « {label} ». Ce portefeuille n'est plus dans l'application. Restaurez-le pour utiliser Lightning à nouveau.",
     "lightning_spark_address_unavailable": "Aucune adresse de réception n'est encore disponible. Vérifiez la connexion du portefeuille, puis réessayez.",
     "lightning_account_check_failed": "Le compte Lightning existant n'a pas pu être vérifié. Rien n'a été ajouté. Réessayez.",
+    "lds_retired_label": "lightning.space (arrêté)",
+    "lds_retired_notice": "lightning.space a arrêté son service. Ce portefeuille ne peut plus être utilisé et peut être supprimé.",
     "lightning_spark_private_mode": "Mode privé",
     "lightning_spark_private_mode_hint": "Masque vos transferts aux explorateurs publics",
     "lightning_spark_private_mode_error": "Impossible de modifier le mode privé. Veuillez réessayer.",

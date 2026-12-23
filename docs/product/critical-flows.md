@@ -130,7 +130,7 @@ These flows must pass before a release. Each flow names the inventory rows it pr
 5. Complete the pay flow to a team-controlled address.
 6. Confirm the second outgoing row and the reduced Spark balance.
    **Expected.** Both payments succeed; history shows the Lightning spends; balance drops by the spent amounts.
-   **Automation.** `tests/e2e/spark-send.spec.js` (funded, quotes only) enters an invoice and a Lightning address and checks amount and fee quote; `tests/e2e/spark-pay.spec.js` (funded) pays an invoice (steps 1-3) and checks the balance drop and the history row; `tests/e2e/spark-transfer.spec.js` (funded) pays a team Lightning address entered as the destination (steps 4-5), settled over Spark, and checks what the receiver got and the balance drop; the second outgoing history row (step 6) stays manual.
+   **Automation.** `tests/e2e/spark-send.spec.js` (funded, quotes only) enters an invoice and a Lightning address and checks amount and fee quote; `tests/e2e/spark-pay.spec.js` (funded) pays an invoice (steps 1-3) and checks the balance drop and the history row; `tests/e2e/spark-transfer.spec.js` (funded) pays a team Lightning address entered as the destination (steps 4-5), paid through its LNURL invoice, and checks what the receiver got and the balance drop; the second outgoing history row (step 6) stays manual.
 
 ## CF-08 Restore a phrase that already has a Spark wallet
 
@@ -236,9 +236,8 @@ Every Critical row above is covered by at least one flow, and the checker enforc
 The Detox suites run on Android only and cannot reach everything. Before a release, check these by hand on an iPhone and an Android phone:
 
 - Run the flows above on an iPhone: the Detox suites run on Android only, and on iOS only CF-09, CF-10 and CF-11 have Maestro flows, run locally.
-- lightning.space regression with a seed that has a funded lightning.space wallet: Lightning row, balance and history; receive to its address and to an invoice (paid invoice view without a "0 sats" fee line); pay an invoice, an external and a lightning.space Lightning address (fee range and Free); send max keeps the 3% reserve; LNURL-withdraw; DFX sell paid as LNURL.
-- An existing lightning.space user updates from the store version: the Lightning row, Receive and Settings still open the lightning.space wallet and Add is not offered.
-- Add recovers a lightning.space account created before May 2023 (BIP49 addresses) and one whose seed was imported on a custom derivation path.
+- An existing lightning.space user updates from the store version, and no entry point uses the lightning.space wallet: the Lightning row shows the Lightning wallet (custom LNDHub, else Spark) and offers Add, which creates Spark, when there is none; Settings > Lightning opens that wallet and is disabled when there is none; Receive uses the multi-device wallet, else that wallet, else the main wallet; Scan pays a Lightning invoice with that wallet and goes back when there is none (a combined bitcoin+lightning code uses the main wallet when there is none, and an OpenCryptoPay code follows the order in `docs/product/features/open-crypto-pay.md`); the home buy/sell buttons use Spark, else the main wallet.
+- Each stored lightning.space wallet has its own home row "lightning.space (discontinued)" that opens Wallet Details with the notice that the service was discontinued; the wallet can be deleted there.
 - A Spark payment force-closed right after Pay and retried after reopening is not sent twice.
 - Send max from Spark to a Lightning address leaves the wallet near 0.
 - Cancelling the biometric prompt on the send confirm screen broadcasts nothing.

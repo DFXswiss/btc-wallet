@@ -82,8 +82,8 @@ export async function speedImport(mnemonic, walletType = 'HDsegwitBech32') {
 }
 
 /**
- * Imports `mnemonic`, then taps Add on the home Lightning row, which brings back the Lightning wallet the seed used
- * before (import itself no longer looks for one). The speed import skips the account discovery, which depends on a
+ * Imports `mnemonic`, then taps Add on the home Lightning row, which brings back the seed's Spark wallet (import
+ * itself no longer looks for one). The speed import skips the account discovery, which depends on a
  * public Electrum server and is not what the Spark suites test.
  */
 export async function importWithLightning(mnemonic) {
