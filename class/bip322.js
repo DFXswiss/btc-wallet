@@ -108,7 +108,7 @@ function extractSimpleSignatureFromPsbt(psbt) {
 
 /**
  * Verifies a BIP-322 simple signature for a native P2WSH multisig address.
- * Mirrors the verifier in DFXswiss/api `bip322-p2wsh.util.ts`.
+ * Local check only; the DFX backend verifies with btcutil-js bip322.verifyMessage (CryptoService.verifyBitcoinBased).
  *
  * @param {string} message
  * @param {string} address - bc1q… 62-char native P2WSH
@@ -301,16 +301,23 @@ function readVarInt(buf, offset) {
   if (offset >= buf.length) return null;
   const first = buf[offset];
   if (first < 0xfd) return { value: first, next: offset + 1 };
+  // CompactSize must be minimal (as Bitcoin Core's ReadCompactSize demands): each wider form only for values the
+  // narrower one cannot hold.
   if (first === 0xfd) {
     if (offset + 3 > buf.length) return null;
-    return { value: buf.readUInt16LE(offset + 1), next: offset + 3 };
+    const value = buf.readUInt16LE(offset + 1);
+    if (value < 0xfd) return null;
+    return { value, next: offset + 3 };
   }
   if (first === 0xfe) {
     if (offset + 5 > buf.length) return null;
-    return { value: buf.readUInt32LE(offset + 1), next: offset + 5 };
+    const value = buf.readUInt32LE(offset + 1);
+    if (value <= 0xffff) return null;
+    return { value, next: offset + 5 };
   }
   if (offset + 9 > buf.length) return null;
   const big = buf.readBigUInt64LE(offset + 1);
+  if (big <= BigInt(0xffffffff)) return null;
   if (big > BigInt(Number.MAX_SAFE_INTEGER)) return null;
   return { value: Number(big), next: offset + 9 };
 }

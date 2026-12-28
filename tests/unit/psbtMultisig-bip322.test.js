@@ -52,6 +52,14 @@ jest.mock('../../blue_modules/currency', () => ({
   satoshiToBTC: value => String(value / 100000000),
   satoshiToLocalCurrency: value => `$${value}`,
 }));
+jest.mock('../../class/bip322', () => {
+  const actual = jest.requireActual('../../class/bip322');
+  return {
+    ...actual,
+    extractSimpleSignatureFromPsbt: jest.fn(actual.extractSimpleSignatureFromPsbt),
+    consumeBip322PendingSession: jest.fn(actual.consumeBip322PendingSession),
+  };
+});
 jest.mock('bitcoinjs-lib', () => ({
   Psbt: { fromBase64: (...args) => mockFromBase64(...args) },
   Transaction: { fromHex: jest.fn(() => ({ getId: () => 'txid' })) },
@@ -60,7 +68,12 @@ jest.mock('bitcoinjs-lib', () => ({
 const PsbtMultisig = require('../../screen/send/psbtMultisig').default;
 const { BlueStorageContext } = require('../../blue_modules/storage-context');
 const loc = require('../../loc').default;
-const { registerBip322PendingSession, hasBip322PendingSession } = require('../../class/bip322');
+const {
+  registerBip322PendingSession,
+  hasBip322PendingSession,
+  extractSimpleSignatureFromPsbt,
+  consumeBip322PendingSession,
+} = require('../../class/bip322');
 
 // A to_sign PSBT of BIP-322 has one OP_RETURN output of 0 sat and so no address.
 const WITNESS = [Buffer.alloc(0), Buffer.from([0x30, 0x01]), Buffer.from([0x51, 0xae])];
@@ -136,6 +149,43 @@ describe('PsbtMultisig without bip322SessionId (send flow as on develop)', () =>
 
     screen.unmount();
     expect(mockUnsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('broadcasts once for two presses of Confirm and never touches BIP-322', async () => {
+    jest.useFakeTimers();
+    let resolveBroadcast;
+    wallet.broadcastTx.mockReturnValue(
+      new Promise(resolve => {
+        resolveBroadcast = resolve;
+      }),
+    );
+    const screen = renderPsbt();
+    const confirm = screen.getByTestId('PsbtMultisigConfirmButton');
+
+    await act(async () => {
+      fireEvent.press(confirm);
+      fireEvent.press(confirm);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveBroadcast(true);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+
+    expect(wallet.broadcastTx).toHaveBeenCalledTimes(1);
+    expect(wallet.broadcastTx).toHaveBeenCalledWith('txhex');
+    expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) });
+    expect(extractSimpleSignatureFromPsbt).not.toHaveBeenCalled();
+    expect(consumeBip322PendingSession).not.toHaveBeenCalled();
+    expect(mockGoBack).not.toHaveBeenCalled();
+
+    await act(async () => {
+      jest.runAllTimers();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    screen.unmount();
+    expect(consumeBip322PendingSession).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 });
 

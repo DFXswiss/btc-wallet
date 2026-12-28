@@ -1056,7 +1056,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
       bip32Derivation,
     });
 
-    const { tx } = this.cosignPsbt(psbt);
+    const tx = this._signBip322ToSignPsbt(psbt);
     if (!tx) {
       const err = new Error(`BIP-322 signing requires ${this._m} cosigners; PSBT exported for the missing signers`);
       err.code = BIP322_INCOMPLETE_PSBT;
@@ -1065,6 +1065,58 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
       throw err;
     }
     return extractSimpleSignature(tx);
+  }
+
+  /**
+   * Signs the single input of a BIP-322 to_sign PSBT with local keys, one key per pubkey, until it holds M
+   * signatures, and finalizes it then. Only signMessageBip322() calls it. cosignPsbt() stays as it is for
+   * transactions: it signs with every local key, and OP_CHECKMULTISIG cannot be finalized with more than M
+   * signatures, so a wallet with more than M local keys would fail there.
+   *
+   * @param psbt {Psbt} to_sign PSBT of buildToSignPsbt(), signed in place
+   * @returns {Transaction|false} the finalized to_sign transaction, or false while fewer than M keys are local
+   */
+  _signBip322ToSignPsbt(psbt) {
+    const m = this.getM();
+    const signatureCount = () => (psbt.data.inputs[0].partialSig || []).length;
+
+    const localRoots = [];
+    for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
+      if (MultisigHDWallet.isXpubString(cosigner)) continue;
+      let hdRoot;
+      if (MultisigHDWallet.isXprvString(cosigner)) {
+        hdRoot = bip32.fromBase58(MultisigHDWallet.convertMultisigXprvToRegularXprv(cosigner));
+      } else {
+        const passphrase = this._cosignersPassphrases[cosignerIndex];
+        const seed = cosigner.startsWith(ELECTRUM_SEED_PREFIX)
+          ? MultisigHDWallet.convertElectrumMnemonicToSeed(cosigner, passphrase)
+          : bip39.mnemonicToSeedSync(cosigner, passphrase);
+        hdRoot = bip32.fromSeed(seed);
+      }
+      localRoots.push({ cosignerIndex, hdRoot });
+    }
+
+    for (const derivation of psbt.data.inputs[0].bip32Derivation || []) {
+      if (signatureCount() >= m) break;
+      const splt = derivation.path.split('/');
+      const internal = +splt[splt.length - 2];
+      const index = +splt[splt.length - 1];
+      for (const { cosignerIndex, hdRoot } of localRoots) {
+        // same key lookup as the fallback of cosignPsbt(): a root from xprv already sits at the cosigner's path
+        const path =
+          hdRoot.depth === 0
+            ? this.getCustomDerivationPathForCosigner(cosignerIndex + 1) + `/${internal ? 1 : 0}/${index}`
+            : `${internal ? 1 : 0}/${index}`;
+        const child = hdRoot.derivePath(path);
+        if (!Buffer.from(child.publicKey).equals(Buffer.from(derivation.pubkey))) continue;
+        psbt.signInput(0, ECPair.fromPrivateKey(child.privateKey));
+        break;
+      }
+    }
+
+    if (signatureCount() < m) return false;
+    // the finalizer orders the signatures by the pubkeys of the witness script, as OP_CHECKMULTISIG requires
+    return psbt.finalizeAllInputs().extractTransaction();
   }
 
   /**
