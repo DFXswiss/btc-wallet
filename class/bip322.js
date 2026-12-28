@@ -193,8 +193,12 @@ function isP2wshAddress(address) {
 
 // --- pending-session registry for the PsbtMultisig co-signing UI hand-off ---
 
+let bip322SessionCounter = 0;
+
+// The id only keys the in-memory registry below and is never a secret; a counter keeps it unique in this process.
 function newBip322SessionId() {
-  return `bip322-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  bip322SessionCounter += 1;
+  return `bip322-${Date.now().toString(36)}-${bip322SessionCounter}`;
 }
 
 function registerBip322PendingSession(id, resolve, reject) {
