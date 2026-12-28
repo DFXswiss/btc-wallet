@@ -2,8 +2,10 @@
 
 Statische, **kundenzentrierte** Hilfe zur Wallet in **vier Sprachen** (DE/EN/FR/IT),
 gegliedert nach Aufgaben (Wallet anlegen, senden, Backup, Lightning, …).
-Ausgeliefert von nginx in einem Docker-Image **öffentlich** (ohne Anmeldewand)
-unter [handbook.taro.dfx.swiss](https://handbook.taro.dfx.swiss).
+Gebaut als Docker-Image mit nginx, das das Handbuch **öffentlich** (ohne
+Anmeldewand) ausliefert. Derzeit wird es nirgends ausgeliefert: Der Host von
+`handbook.taro.dfx.swiss` wurde am 2026-11-27 stillgelegt, das Image wird nur
+noch gebaut (siehe [Deployment](#deployment)).
 Owner-Entscheid 2026-08-06 / Issue #211: alles im Handbuch ist ohnehin
 öffentlich im Repository, die Seite soll ohne Anmeldung lesbar sein.
 
@@ -262,26 +264,21 @@ docker run --rm -p 8080:8080 dfx-taro-handbook:local
 
 ## Deployment
 
+Es gibt derzeit kein Deployment. Der Handbuch-Host auf dfxprd und sein Tunnel
+wurden am 2026-11-27 stillgelegt; `handbook.taro.dfx.swiss` und der frühere
+Deploy-Host haben seither keinen DNS-Eintrag (festgehalten in DFXServer/server,
+`docs/reference/images.md`). Das Handbuch wird nirgends ausgeliefert, bis es
+einen neuen Host gibt.
+
 Bei Push auf `develop` (relevante Pfade) baut
-`.github/workflows/handbook-deploy.yaml` das Image
-`dfxswiss/dfx-taro-handbook:latest` (linux/arm64), pusht es, löst den
-serverseitigen Deploy-Hook aus und pollt anschliessend
-`https://handbook.taro.dfx.swiss/healthz` (höchstens etwa 2 Minuten).
-Manuell: `workflow_dispatch`. Ein neuer Push bricht einen noch laufenden
-Deploy ab, statt hinter ihm zu warten: Jeder Lauf, den ein Push startet, muss
-inklusive Wartezeit unter 10 Minuten bleiben (Limit des Jobs: 9 Minuten).
+`.github/workflows/handbook-deploy.yaml` (Workflow „Handbook Build“) das Image
+aus `Dockerfile.handbook` (linux/arm64) nur als Prüfung: kein Push nach Docker
+Hub, kein Deploy, kein Smoke-Test gegen einen Host und kein Secret. Manuell:
+`workflow_dispatch`. Ein neuer Push bricht einen noch laufenden Build ab,
+statt hinter ihm zu warten: Jeder Lauf, den ein Push startet, muss inklusive
+Wartezeit unter 10 Minuten bleiben (Limit des Jobs: 9 Minuten).
 
-Solange DNS, Reverse-Proxy oder der Service `dfx-taro-handbook` auf dem
-Deploy-Host noch fehlen, kann der Job nach erfolgreichem Image-Push am SSH-
-oder Smoke-Schritt scheitern — laut Issue #211 bewusst (Image zuerst, Server
-danach).
-
-Der Deploy-Workflow verlangt die GitHub-Secrets `DOCKER_USERNAME`,
-`DOCKER_PASSWORD`, `DEPLOY_PRD_HOST`, `DEPLOY_PRD_USER`, `DEPLOY_PRD_SSH_KEY`
-und `DEPLOY_PRD_SSH_KNOWN_HOSTS` (Docker Hub und SSH — **nicht** App-Auth);
-fehlt oder leer ist eines davon, bricht er sofort ab und nennt die fehlenden
-**Namen** (kein Build, kein Image-Push). Runtime-Zugangsdaten für das Handbuch
-gibt es nicht: die Seite ist öffentlich.
+Runtime-Zugangsdaten für das Handbuch gibt es nicht: die Seite ist öffentlich.
 
 Der PR-Check (`.github/workflows/handbook-check.yaml`) läuft auf jedem
 nicht-Draft-PR, der Handbuch-Pfade ändert, auf einem GitHub-gehosteten

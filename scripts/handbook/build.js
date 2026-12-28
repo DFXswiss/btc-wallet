@@ -2757,7 +2757,7 @@ function assertBalancedDangerBlocks(html) {
 /**
  * Strip active HTML/script vectors from marked output before link rewriting.
  * marked does not sanitize by default; without this, any repo *.md is shipped
- * to handbook.taro.dfx.swiss with scripts and javascript: URLs intact.
+ * into the public handbook with scripts and javascript: URLs intact.
  * CSP is a second layer; this cleans the HTML itself.
  *
  * Attribute separators: HTML allows `/` as well as whitespace between
