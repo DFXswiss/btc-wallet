@@ -1,5 +1,6 @@
 import React, { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
 import { Language } from '../definitions/language';
+import { reportError } from '../../../helpers/errors';
 import { useLanguage } from '../hooks/language.hook';
 
 interface LanguageInterface {
@@ -12,12 +13,14 @@ export function useLanguageContext(): LanguageInterface {
   return useContext(LanguageContext);
 }
 
-export function LanguageContextProvider(props: PropsWithChildren): JSX.Element {
+export function LanguageContextProvider(props: PropsWithChildren): React.JSX.Element {
   const [languages, setLanguages] = useState<Language[]>();
   const { getLanguages } = useLanguage();
 
   useEffect(() => {
-    getLanguages().then(setLanguages).catch(console.error);
+    getLanguages()
+      .then(setLanguages)
+      .catch(e => reportError('LanguageContext: failed to load languages', e));
   }, [getLanguages]);
 
   const context: LanguageInterface = useMemo(() => ({ languages: languages?.filter(l => l.enable) }), [languages]);

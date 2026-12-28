@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigation, useRoute, useTheme } from '@react-navigation/native';
+import { ParamListBase, useNavigation, useRoute, useTheme } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   ActivityIndicator,
   Keyboard,
@@ -26,6 +27,7 @@ import { Icon } from 'react-native-elements';
 import useInputAmount from '../../../hooks/useInputAmount';
 import { BitcoinUnit } from '../../../models/bitcoinUnits';
 import { FiatUnit } from '../../../models/fiatUnit';
+import { reportError } from '../../../helpers/errors';
 const currency = require('../../../blue_modules/currency');
 
 interface RouteParams {
@@ -43,7 +45,7 @@ enum PosStatus {
 }
 
 const CashierDfxPos = () => {
-  const { navigate } = useNavigation();
+  const { navigate } = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const { walletID } = useRoute().params as RouteParams;
   const [sellRoutes, setSellRoutes] = useState<SellRoute[]>([]);
   const [selectedRoute, setSelectedRoute] = useState<null | number>(null);
@@ -120,7 +122,7 @@ const CashierDfxPos = () => {
         setPosStatus(PosStatus.WAITING_CASHIER);
       }
     } catch (error) {
-      console.log(error);
+      reportError('dfx/cashierPos: payment status poll failed', error);
       setPosStatus(PosStatus.NOT_AVAILABLE);
     }
   };
@@ -151,7 +153,7 @@ const CashierDfxPos = () => {
       onPendingPayment(paymentData);
       resetInput();
     } catch (error) {
-      console.log(error);
+      reportError('dfx/cashierPos: createPayment failed', error);
     } finally {
       setIsGeneratingInvoice(false);
     }
@@ -162,7 +164,7 @@ const CashierDfxPos = () => {
       setIsCanceling(true);
       await cancelPayment(walletID, selectedRoute as number);
     } catch (error) {
-      console.log(error);
+      reportError('dfx/cashierPos: cancelPayment failed', error);
     } finally {
       setIsCanceling(false);
       setPosStatus(PosStatus.WAITING_CASHIER);
@@ -177,7 +179,7 @@ const CashierDfxPos = () => {
 
   if (isLoading) {
     return (
-      <View style={[styles.loading]}>
+      <View style={styles.loading}>
         <ActivityIndicator />
       </View>
     );
@@ -189,10 +191,10 @@ const CashierDfxPos = () => {
         <KeyboardAvoidingView
           behavior={Platform.OS === 'android' ? undefined : 'position'}
           contentContainerStyle={[styleHooks.root, styles.flex]}
-          style={[styles.flex]}
+          style={styles.flex}
         >
           <View style={[styles.flex, styles.grow]}>
-            <View style={[styles.contentContainer]}>
+            <View style={styles.contentContainer}>
               <View style={styles.pickerContainer}>
                 <Selector items={getRouteItems()} selectedValue={selectedRoute} onValueChange={onRouteChange} />
               </View>
@@ -204,7 +206,7 @@ const CashierDfxPos = () => {
                       <Text style={[styleHooks.colorText, styles.qrTitle]}>
                         {invoiceAmount} {fiatUnit}
                       </Text>
-                      <Icon name="check-circle" size={70} color={'#00b300'} />
+                      <Icon name="check-circle" size={70} color="#00b300" />
                     </>
                   )}
                   {posStatus === PosStatus.WAITING_PAYMENT && (
@@ -225,7 +227,7 @@ const CashierDfxPos = () => {
                     </>
                   )}
                 </View>
-                <View style={styles.shareContainer}></View>
+                <View style={styles.shareContainer} />
               </View>
               <View style={styles.share}>
                 {posStatus === PosStatus.WAITING_CASHIER && (
@@ -275,10 +277,6 @@ const styles = StyleSheet.create({
   loading: {
     flex: 1,
     justifyContent: 'center',
-  },
-  root: {
-    flex: 1,
-    justifyContent: 'space-between',
   },
   contentContainer: {
     flex: 1,

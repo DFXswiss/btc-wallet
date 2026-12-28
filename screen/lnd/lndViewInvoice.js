@@ -1,5 +1,16 @@
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { View, Text, StatusBar, ScrollView, BackHandler, TouchableOpacity, StyleSheet, I18nManager, Image, Platform, ActivityIndicator } from 'react-native';
+import {
+  View,
+  Text,
+  StatusBar,
+  ScrollView,
+  BackHandler,
+  TouchableOpacity,
+  StyleSheet,
+  Image,
+  Platform,
+  ActivityIndicator,
+} from 'react-native';
 import Share from 'react-native-share';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 import { Icon } from 'react-native-elements';
@@ -29,8 +40,8 @@ const LNDViewInvoice = () => {
   const { invoice, walletID } = useRoute().params;
   const { wallets, setSelectedWallet, fetchAndSaveWalletTransactions } = useContext(BlueStorageContext);
   const wallet = wallets.find(w => w.getID() === walletID);
-  const { colors, closeImage } = useTheme();
-  const { goBack, navigate, setParams, setOptions, getParent } = useNavigation();
+  const { colors } = useTheme();
+  const { goBack, navigate, setParams, setOptions } = useNavigation();
   const [isLoading, setIsLoading] = useState(typeof invoice === 'string');
   const [isFetchingInvoices, setIsFetchingInvoices] = useState(true);
   const [invoiceStatusChanged, setInvoiceStatusChanged] = useState(false);
@@ -39,7 +50,7 @@ const LNDViewInvoice = () => {
   const [isLoadingNfcInvoice, setIsLoadingNfcInvoice] = useState(false);
   const isModal = useNavigationState(state => state.routeNames[0] === LNDCreateInvoice.routeName);
   const { isNfcActive, startReading, stopReading } = useNFC();
-  
+
   const stylesHook = StyleSheet.create({
     root: {
       backgroundColor: colors.background,
@@ -71,8 +82,8 @@ const LNDViewInvoice = () => {
   );
 
   const handleStartReadingNfc = async () => {
-    startReading(handleNfcRead)
-  }
+    startReading(handleNfcRead);
+  };
 
   useEffect(() => {
     if (!invoice?.payment_request || isLoading) return;
@@ -127,7 +138,6 @@ const LNDViewInvoice = () => {
 
   useEffect(() => {
     setSelectedWallet(walletID);
-    console.log('LNDViewInvoice - useEffect');
     if (!invoice.ispaid) {
       fetchInvoiceInterval.current = setInterval(async () => {
         if (isFetchingInvoices) {
@@ -163,9 +173,7 @@ const LNDViewInvoice = () => {
                 }
               }
             }
-          } catch (error) {
-            console.log(error);
-          }
+          } catch (_) {}
         }
       }, 3000);
     } else {
@@ -190,7 +198,7 @@ const LNDViewInvoice = () => {
   };
 
   const handleOnSharePressed = () => {
-    Share.open({ message: `lightning:${invoice.payment_request}` }).catch(error => console.log(error));
+    Share.open({ message: `lightning:${invoice.payment_request}` }).catch(() => {});
   };
 
   useEffect(() => {
@@ -240,7 +248,6 @@ const LNDViewInvoice = () => {
             <SuccessView
               amount={amount}
               paymentHash={invoice.payment_hash}
-              fee={invoice.fee}
               amountUnit={BitcoinUnit.SATS}
               invoiceDescription={description}
               shouldAnimate={invoiceStatusChanged}
@@ -267,11 +274,11 @@ const LNDViewInvoice = () => {
               <QRCodeComponent value={invoice.payment_request} size={qrCodeSize} />
             </View>
             <BlueSpacing20 />
-            <BlueText>
+            <BlueText testID="InvoicePleasePay">
               {loc.lndViewInvoice.please_pay} {invoice.amt} {loc.lndViewInvoice.sats}
             </BlueText>
             {'description' in invoice && invoice.description.length > 0 && (
-              <BlueText>
+              <BlueText testID="InvoiceFor">
                 {loc.lndViewInvoice.for} {invoice.description}
               </BlueText>
             )}
@@ -284,11 +291,15 @@ const LNDViewInvoice = () => {
               ) : (
                 Platform.select({
                   ios: (
-                    <SecondButton onPress={handleStartReadingNfc} title={'Use Boltcard'} image={{ source: require('../../img/bolt-card.png') }} />
+                    <SecondButton
+                      onPress={handleStartReadingNfc}
+                      title="Use Boltcard"
+                      image={{ source: require('../../img/bolt-card.png') }}
+                    />
                   ),
                   android: (
                     <View style={styles.buttonsContainer}>
-                      <Image source={require('../../img/bolt-card.png')} style={{ width: 40, height: 40 }} />
+                      <Image source={require('../../img/bolt-card.png')} style={styles.boltCardIcon} />
                     </View>
                   ),
                 })
@@ -309,6 +320,10 @@ const LNDViewInvoice = () => {
 };
 
 const styles = StyleSheet.create({
+  boltCardIcon: {
+    width: 40,
+    height: 40,
+  },
   root: {
     flex: 1,
     justifyContent: 'space-between',
@@ -347,7 +362,7 @@ const styles = StyleSheet.create({
   },
   buttonsContainer: {
     alignItems: 'center',
-  }
+  },
 });
 
 LNDViewInvoice.navigationOptions = navigationStyle({}, opts => ({

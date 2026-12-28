@@ -55,7 +55,7 @@ const actionIcons: { [key: string]: ActionIcons } = {
 };
 
 const QRCodeComponent: React.FC<QRCodeComponentProps> = ({
-  value = '',
+  value,
   isLogoRendered = true,
   isMenuAvailable = true,
   logoSize = 90,
@@ -63,7 +63,9 @@ const QRCodeComponent: React.FC<QRCodeComponentProps> = ({
   ecl = 'H',
   onError = () => {},
 }) => {
-  const qrCode = useRef<any>();
+  // The instance is captured via the `getRef` callback below; the existing loose
+  // typing is preserved here. React 19's useRef requires an explicit initial value.
+  const qrCode = useRef<any>(undefined);
   const { colors } = useTheme();
 
   const handleShareQRCode = () => {
@@ -72,7 +74,7 @@ const QRCodeComponent: React.FC<QRCodeComponentProps> = ({
       const shareImageBase64 = {
         url: `data:image/png;base64,${data}`,
       };
-      Share.open(shareImageBase64).catch((error: any) => console.log(error));
+      Share.open(shareImageBase64).catch(() => {});
     });
   };
 

@@ -27,7 +27,7 @@ import {
   SegwitBech32Wallet,
   WatchOnlyWallet,
   MultisigHDWallet,
-  HDAezeedWallet
+  HDAezeedWallet,
 } from '../../class';
 import loc, { formatBalanceWithoutSuffix } from '../../loc';
 import { useTheme, useRoute, useNavigation, StackActions } from '@react-navigation/native';
@@ -38,9 +38,14 @@ import alert from '../../components/Alert';
 import { BitcoinUnit, Chain } from '../../models/bitcoinUnits';
 import { writeFileAndExport } from '../../blue_modules/fs';
 import { useDfxSessionContext } from '../../api/dfx/contexts/session.context';
+import { useSparkContext } from '../../api/spark/contexts/spark.context';
 import { LightningLdsWallet } from '../../class/wallets/lightning-lds-wallet';
+import { SparkWallet } from '../../class/wallets/spark-wallet';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useWalletContext } from '../../contexts/wallet.context';
+import { reportError } from '../../helpers/errors';
+import { isRetiredLdsWallet } from '../../helpers/lightning-wallet';
+import RetiredLdsNotice from '../../components/RetiredLdsNotice';
 
 const prompt = require('../../helpers/prompt');
 
@@ -93,6 +98,7 @@ const styles = StyleSheet.create({
 const WalletDetails = () => {
   const { saveToDisk, wallets, deleteWallet, setSelectedWallet, txMetadata, isPosMode } = useContext(BlueStorageContext);
   const { reset } = useDfxSessionContext();
+  const { isConnected: isSparkConnected } = useSparkContext();
   const { walletID } = useRoute().params;
   const [isLoading, setIsLoading] = useState(false);
   const [backdoorPressed, setBackdoorPressed] = useState(0);
@@ -115,7 +121,6 @@ const WalletDetails = () => {
       return null;
     }
   }, [wallet]);
-  const [lightningWalletInfo, setLightningWalletInfo] = useState({});
   const { walletID: mainWalletId, getOwnershipProof } = useWalletContext();
   const [ownershipProof, setOwnershipProof] = useState(wallet.addressOwnershipProof);
   const [isCopied, setIsCopied] = useState(false);
@@ -154,7 +159,9 @@ const WalletDetails = () => {
   useEffect(() => {
     if (isMainWallet && !ownershipProof) {
       setTimeout(() => {
-        getOwnershipProof().then(setOwnershipProof).catch(console.error);
+        getOwnershipProof()
+          .then(setOwnershipProof)
+          .catch(e => console.error('walletDetails: failed to obtain ownership proof', e));
       }, 1);
     }
   }, []);
@@ -168,10 +175,15 @@ const WalletDetails = () => {
     reset();
   };
 
-  const deleteCurrentWallet = () => {
-    navigate('WalletTransactions');
+  const deleteCurrentWallet = async () => {
     deleteWallet(wallet);
-    saveToDisk();
+    // Await the Realm-backed save (which opens + closes a Realm) BEFORE navigating away, so the
+    // save's microtask can't race the navigation teardown — that race is what crashes the release
+    // build (use-after-close of a Realm collection Proxy).
+    await saveToDisk();
+    // popToTop tears down WalletDetails/Settings/WalletAsset for the deleted wallet deterministically
+    // and lands on the home root, instead of relying on a navigate-to-root pop to reconcile.
+    dispatch(StackActions.popToTop());
   };
 
   const navigateToOverviewAndDeleteWallet = () => {
@@ -319,6 +331,12 @@ const WalletDetails = () => {
 
   const handleDeleteButtonTapped = () => {
     ReactNativeHapticFeedback.trigger('notificationWarning', { ignoreAndroidSystemSettings: false });
+    // The Spark phrase is derived from this wallet's seed; deleting it would make the Spark funds unreachable.
+    const hasBoundSparkWallet = !isMainWallet && wallets.some(w => w.type === SparkWallet.type && w.sourceWalletId === wallet.getID());
+    if (hasBoundSparkWallet) {
+      Alert.alert(loc.wallets.details_delete_wallet, loc.wallets.lightning_spark_source_delete_blocked);
+      return;
+    }
     const warningMessage = isMainWallet ? loc.wallets.details_are_you_sure_main_wallet : loc.wallets.details_are_you_sure;
     Alert.alert(
       loc.wallets.details_delete_wallet,
@@ -358,12 +376,44 @@ const WalletDetails = () => {
   const togglePosMode = async () => {
     wallet.isPosMode = !wallet.isPosMode;
     if (!wallet.isPosMode) {
-      wallet.adjustLnurlPayAmount(1, 1 * 100 * 1000 * 1000); 
+      wallet.adjustLnurlPayAmount(1, 1 * 100 * 1000 * 1000);
     }
     await saveToDisk();
   };
 
   const showPosModeOptions = wallet.isPosMode || isPosMode;
+  const isSparkWallet = wallet.type === SparkWallet.type;
+  const [sparkPrivateMode, setSparkPrivateMode] = useState();
+  const [isSparkPrivateModeUpdating, setIsSparkPrivateModeUpdating] = useState(false);
+
+  useEffect(() => {
+    // The setting can only be read from a connected session. It is read until it is known and not
+    // again after that, so a reconnect never overwrites a change the user just made.
+    if (!isSparkWallet || !isSparkConnected || sparkPrivateMode !== undefined) return;
+    let isCurrent = true;
+    wallet
+      .isPrivateModeEnabled()
+      .then(enabled => {
+        if (isCurrent) setSparkPrivateMode(enabled);
+      })
+      .catch(e => reportError('walletDetails: failed to read Spark private mode', e));
+    return () => {
+      isCurrent = false;
+    };
+  }, [isSparkWallet, isSparkConnected, sparkPrivateMode, wallet]);
+
+  const toggleSparkPrivateMode = async enabled => {
+    setSparkPrivateMode(enabled);
+    setIsSparkPrivateModeUpdating(true);
+    try {
+      await wallet.setPrivateModeEnabled(enabled);
+    } catch (e) {
+      setSparkPrivateMode(!enabled);
+      alert(loc.wallets.lightning_spark_private_mode_error);
+    } finally {
+      setIsSparkPrivateModeUpdating(false);
+    }
+  };
 
   return (
     <ScrollView
@@ -377,6 +427,7 @@ const WalletDetails = () => {
       ) : (
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View>
+            {isRetiredLdsWallet(wallet) && <RetiredLdsNotice />}
             <BlueCard style={styles.address}>
               <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
 
@@ -412,7 +463,7 @@ const WalletDetails = () => {
                 </>
               )}
 
-              {[LightningCustodianWallet.type, LightningLdsWallet.type].includes(wallet.type) && (
+              {[LightningCustodianWallet.type, LightningLdsWallet.type, SparkWallet.type].includes(wallet.type) && (
                 <>
                   <Text style={[styles.textLabel1, stylesHook.textLabel1]}>{loc.wallets.details_connected_to}</Text>
                   <BlueText>{wallet.getBaseURI()}</BlueText>
@@ -472,7 +523,7 @@ const WalletDetails = () => {
                   </View>
                 )}
               </View>
-              {wallet.type !== MultisigHDWallet.type && (
+              {wallet.type !== MultisigHDWallet.type && !isSparkWallet && (
                 <>
                   <Text style={[styles.textLabel2, stylesHook.textLabel2]}>{loc.wallets.ownership_proof}</Text>
                   <View style={styles.addressProofContainer}>
@@ -490,19 +541,28 @@ const WalletDetails = () => {
               )}
             </BlueCard>
             {(wallet instanceof AbstractHDElectrumWallet || (wallet.type === WatchOnlyWallet.type && wallet.isHd())) && (
-              <BlueListItem onPress={navigateToAddresses} title={loc.wallets.details_show_addresses} chevron />
+              <BlueListItem testID="ShowAddresses" onPress={navigateToAddresses} title={loc.wallets.details_show_addresses} chevron />
+            )}
+            {isSparkWallet && sparkPrivateMode !== undefined && (
+              <BlueListItem
+                Component={Pressable}
+                testID="SparkPrivateModeSwitch"
+                title={loc.wallets.lightning_spark_private_mode}
+                subtitle={loc.wallets.lightning_spark_private_mode_hint}
+                switch={{ onValueChange: toggleSparkPrivateMode, value: sparkPrivateMode, disabled: isSparkPrivateModeUpdating }}
+              />
             )}
             {showPosModeOptions && wallet.type === LightningLdsWallet.type && (
               <BlueListItem
                 Component={Pressable}
-                title={'Activate POS mode'}
+                title="Activate POS mode"
                 switch={{ onValueChange: togglePosMode, value: wallet.isPosMode }}
               />
             )}
             {showPosModeOptions && wallet.type === LightningLdsWallet.type && (
               <BlueListItem
                 Component={Pressable}
-                title={'Go to cashier station'}
+                title="Go to cashier station"
                 chevron
                 onPress={() => navigate('ReceiveDetailsRoot', { screen: 'CashierPos', params: { walletID: wallet.getID() } })}
               />
@@ -512,7 +572,7 @@ const WalletDetails = () => {
               <View>
                 {[LightningLdsWallet.type].includes(wallet.type) && wallet.getBoltcard() && (
                   <>
-                    <SecondButton onPress={navigateToBackupPayCardDetails} title={'Backup Pay Card Details'} chevron />
+                    <SecondButton onPress={navigateToBackupPayCardDetails} title="Backup Pay Card Details" chevron />
                   </>
                 )}
                 <BlueSpacing20 />

@@ -11,16 +11,18 @@ import useLdsBoltcards from '../../api/boltcards/hooks/bolcards.hook';
 import { useNtag424 } from '../../api/boltcards/hooks/ntag424.hook';
 import { AbstractWallet } from '../../class';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useTheme } from '@react-navigation/native';
+import { ParamListBase, useNavigation, useTheme } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import loc from '../../loc';
 import BoltCard from '../../class/boltcard';
 import { TypeError } from '../../helpers/ErrorCodes';
 import { HoldCardModal } from '../../components/HoldCardModal';
 import { getProgressStringGenerator } from '../../helpers/stringProgressBar';
+import { reportError } from '../../helpers/errors';
 
-const AddBoltcard: React.FC = () => {
+const AddBoltcard: React.FC & { navigationOptions?: ReturnType<typeof navigationStyle> } = () => {
   const { wallets, saveToDisk } = useContext(BlueStorageContext);
-  const { navigate } = useNavigation();
+  const { navigate } = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const { colors } = useTheme();
   const ldsWallet = wallets.find((w: AbstractWallet) => w.type === LightningLdsWallet.type) as LightningLdsWallet;
   const [isLoading, setIsLoading] = useState(false);
@@ -74,13 +76,15 @@ const AddBoltcard: React.FC = () => {
         await updateInvoiceUrl();
         await updateCardsInStorage();
         await saveToDisk();
-      } catch (_) {}
+      } catch (error) {
+        reportError('boltcard/add: failed to prepare boltcard on mount', error);
+      }
       setIsLoading(false);
     })();
   }, []);
 
   const setupBoltcardErrorHandler = (error: any) => {
-    if (!error.type) return console.log(error);
+    if (!error.type) return reportError('boltcard/add: card setup failed with untyped error', error);
     switch (error.type) {
       case TypeError.AUTH_FAILED:
         if (error.code === '91ae') return navigate('WrittenCardError');
@@ -89,7 +93,7 @@ const AddBoltcard: React.FC = () => {
         if (error.code === '6982') return navigate('WrittenCardError');
         break;
       default:
-        console.log(JSON.stringify(error));
+        reportError('boltcard/add: unhandled card setup error', error);
     }
   };
 
@@ -162,7 +166,7 @@ const AddBoltcard: React.FC = () => {
     <SafeAreaView style={stylesHooks.root}>
       <View style={styles.imageContainer}>
         <View style={styles.logoContainer}>
-          <Image source={require('../../img/pay-card-link.png')} style={{ width: 1.3 * 60, height: 60 }} />
+          <Image source={require('../../img/pay-card-link.png')} style={styles.cardLinkImage} />
         </View>
       </View>
       <View style={styles.descriptionContainer}>
@@ -182,6 +186,10 @@ const AddBoltcard: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  cardLinkImage: {
+    width: 1.3 * 60,
+    height: 60,
+  },
   imageContainer: {
     marginVertical: 24,
     alignItems: 'center',
@@ -206,11 +214,6 @@ const styles = StyleSheet.create({
   logoContainer: {
     padding: 4,
     borderRadius: 15,
-  },
-  boltcardLogo: {
-    width: 100,
-    height: 100,
-    alignSelf: 'center',
   },
   buttonContiner: {
     paddingHorizontal: 24,

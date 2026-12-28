@@ -9,6 +9,7 @@ import loc from '../../loc';
 import { BlueLoading, BlueText } from '../../BlueComponents';
 import alert from '../../components/Alert';
 import { HoldCardModal } from '../../components/HoldCardModal';
+import { QrScanBackdoor } from '../../components/QrScanBackdoor';
 import { useNtag424 } from '../../api/boltcards/hooks/ntag424.hook';
 import useLdsBoltcards from '../../api/boltcards/hooks/bolcards.hook';
 
@@ -21,6 +22,13 @@ const Base43 = require('../../blue_modules/base43');
 const bitcoin = require('bitcoinjs-lib');
 
 const styles = StyleSheet.create({
+  nfcImage: {
+    width: 30,
+    height: 30,
+  },
+  nfcText: {
+    color: 'white',
+  },
   root: {
     flex: 1,
     backgroundColor: '#000000',
@@ -57,7 +65,6 @@ const styles = StyleSheet.create({
     bottom: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
   },
   nfcTouchContent: {
     flexDirection: 'row',
@@ -85,22 +92,7 @@ const styles = StyleSheet.create({
     alignContent: 'center',
     alignItems: 'center',
   },
-  backdoorButton: {
-    width: 40,
-    height: 40,
-    backgroundColor: 'rgba(0,0,0,0.1)',
-    position: 'absolute',
-  },
-  backdoorInputWrapper: { position: 'absolute', left: '5%', top: '0%', width: '90%', height: '70%', backgroundColor: 'white' },
   progressWrapper: { position: 'absolute', alignSelf: 'center', alignItems: 'center', top: '50%', padding: 8, borderRadius: 8 },
-  backdoorInput: {
-    height: '50%',
-    marginTop: 5,
-    marginHorizontal: 20,
-    borderWidth: 1,
-    borderRadius: 4,
-    textAlignVertical: 'top',
-  },
 });
 
 const ScanQRCode = () => {
@@ -127,12 +119,6 @@ const ScanQRCode = () => {
       backgroundColor: colors.brandingColor,
     },
     progressWrapper: { backgroundColor: colors.brandingColor, borderColor: colors.foregroundColor, borderWidth: 4 },
-    backdoorInput: {
-      borderColor: colors.formBorder,
-      borderBottomColor: colors.formBorder,
-      backgroundColor: colors.inputBackgroundColor,
-      color: colors.foregroundColor,
-    },
   });
 
   useEffect(() => {
@@ -167,7 +153,7 @@ const ScanQRCode = () => {
         setUrHave(Math.floor(decoder.estimatedPercentComplete() * 100));
       }
     } catch (error) {
-      console.warn(error);
+      console.debug('ScanQRCode: UR fragment decode failed', error);
       setIsLoading(true);
       Alert.alert(
         loc.send.scan_error,
@@ -215,7 +201,7 @@ const ScanQRCode = () => {
         setAnimatedQRCodeData(animatedQRCodeData);
       }
     } catch (error) {
-      console.warn(error);
+      console.debug('ScanQRCode: animated QR fragment decode failed', error);
       setIsLoading(true);
       Alert.alert(
         loc.send.scan_error,
@@ -286,7 +272,7 @@ const ScanQRCode = () => {
         }
         onBarScanned(ret.data);
       } catch (e) {
-        console.log(e);
+        console.debug('ScanQRCode: onBarScanned handler threw', e);
       }
     }
     setIsLoading(false);
@@ -323,7 +309,7 @@ const ScanQRCode = () => {
                     onBarCodeRead({ data: result.values[0] });
                   }
                 })
-                .catch(error => {
+                .catch(() => {
                   alert(loc.send.qr_error_no_qrcode);
                 })
                 .finally(() => {
@@ -363,7 +349,7 @@ const ScanQRCode = () => {
       onBarScanned({ data: { ...card, secrets: authKeys } });
     } catch (error) {
       setHoldCardModalVisible(false);
-      console.log('#### error ###', error, error?.message, error.constructor?.name);
+      console.error('ScanQRCode: NFC card read failed', error);
     }
     stopNfcSession();
   };
@@ -403,8 +389,8 @@ const ScanQRCode = () => {
       </TouchableOpacity>
       <TouchableOpacity accessibilityRole="button" accessibilityLabel={loc._.pick_image} style={styles.nfcTouch} onPress={startNfc}>
         <View style={styles.nfcTouchContent}>
-          <Image source={require('../../img/nfc.png')} style={{ width: 30, height: 30 }} />
-          <Text style={{ color: 'white' }}>NFC</Text>
+          <Image source={require('../../img/nfc.png')} style={styles.nfcImage} />
+          <Text style={styles.nfcText}>NFC</Text>
         </View>
       </TouchableOpacity>
       {showFileImportButton && (
@@ -425,6 +411,7 @@ const ScanQRCode = () => {
           </BlueText>
         </View>
       )}
+      <QrScanBackdoor onScan={data => onBarCodeRead({ data })} />
       <HoldCardModal isHoldCardModalVisible={holdCardModalVisible} onCancelHoldCard={stopNFC} />
     </View>
   );

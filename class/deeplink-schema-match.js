@@ -1,7 +1,7 @@
-import URL, { parse } from 'url';
+import legacyUrl from 'url';
 import { Chain } from '../models/bitcoinUnits';
 import Lnurl from './lnurl';
-import { OpenCryptoPayPaymentLink } from './open-crypto-pay';
+import { SparkWallet } from './wallets/spark-wallet';
 const bitcoin = require('bitcoinjs-lib');
 const bip21 = require('bip21');
 
@@ -15,7 +15,8 @@ class DeeplinkSchemaMatch {
       lowercaseString.startsWith('blue:') ||
       lowercaseString.startsWith('bluewallet:') ||
       lowercaseString.startsWith('lapp:') ||
-      lowercaseString.startsWith('dfxtaro:')
+      lowercaseString.startsWith('dfxtaro:') ||
+      lowercaseString.startsWith('spark:')
     );
   }
 
@@ -26,6 +27,7 @@ class DeeplinkSchemaMatch {
    *
    * @param event {{url: string}} URL deeplink as passed to app, e.g. `bitcoin:bc1qh6tf004ty7z7un2v5ntu4mkf630545gvhs45u7?amount=666&label=Yo`
    * @param completionHandler {function} Callback that returns [string, params: object]
+   * @param context {{ wallets?: any[], saveToDisk?: () => void, addWallet?: (wallet: any) => void, walletID?: string }} Optional navigation context
    */
   static navigationRouteFor(event, completionHandler, context = { wallets: [], saveToDisk: () => {}, addWallet: () => {} }) {
     if (event.url === null) {
@@ -145,6 +147,16 @@ class DeeplinkSchemaMatch {
           },
         },
       ]);
+    } else if (DeeplinkSchemaMatch.isSparkAddress(event.url) || DeeplinkSchemaMatch.isSparkPaymentUri(event.url)) {
+      completionHandler([
+        'SendDetailsRoot',
+        {
+          screen: 'ScanLndInvoice',
+          params: {
+            uri: event.url,
+          },
+        },
+      ]);
     } else if (DeeplinkSchemaMatch.isLnUrl(event.url)) {
       // at this point we can not tell if it is lnurl-pay or lnurl-withdraw since it needs additional async call
       // to the server, which is undesirable here, so LNDCreateInvoice screen will handle it for us and will
@@ -190,7 +202,7 @@ class DeeplinkSchemaMatch {
         },
       ]);
     } */ else {
-      const urlObject = URL.parse(event.url, true); // eslint-disable-line n/no-deprecated-api
+      const urlObject = legacyUrl.parse(event.url, true); // eslint-disable-line n/no-deprecated-api
       (async () => {
         if (
           urlObject.protocol === 'bluewallet:' ||
@@ -395,6 +407,14 @@ class DeeplinkSchemaMatch {
     return isValidLightningInvoice;
   }
 
+  static isSparkPaymentUri(text) {
+    return SparkWallet.isSparkPaymentUri(text);
+  }
+
+  static isSparkAddress(address) {
+    return SparkWallet.isSparkAddress(address);
+  }
+
   static isTestnetLightningInvoice(invoice) {
     let isValidLightningInvoice = false;
     if (
@@ -438,7 +458,7 @@ class DeeplinkSchemaMatch {
             }
           }
         } catch (e) {
-          console.log(e);
+          console.error('DeeplinkSchemaMatch: failed to extract lightning invoice from BIP-21 URI', e);
         }
         if (btc && lndInvoice) break;
       }
@@ -504,6 +524,7 @@ class DeeplinkSchemaMatch {
     if (Lnurl.isLightningAddress(text)) return true;
     if (DeeplinkSchemaMatch.isLightningInvoice(text)) return true;
     if (DeeplinkSchemaMatch.isTestnetLightningInvoice(text)) return true;
+    if (DeeplinkSchemaMatch.isSparkAddress(text) || DeeplinkSchemaMatch.isSparkPaymentUri(text)) return true;
 
     if (options.includeDualFormats) {
       if (DeeplinkSchemaMatch.isBothBitcoinAndLightning(text)) return true;
@@ -517,7 +538,7 @@ class DeeplinkSchemaMatch {
 
     try {
       if (DeeplinkSchemaMatch.bip21decode(text).address) return true;
-    } catch (_) { }
+    } catch (_) {}
 
     if (options.includeDualFormats) {
       if (DeeplinkSchemaMatch.isBothBitcoinAndLightning(text)) return true;
@@ -526,58 +547,6 @@ class DeeplinkSchemaMatch {
     return false;
   }
 
-  static async assertNavigationByLnurl(text, context) {
-    const url = Lnurl.getUrlFromLnurl(text);
-    if (!url) return;
-
-    const { query } = parse(url, true);
-
-    if (query.tag === Lnurl.TAG_LOGIN_REQUEST) {
-      return ['LnurlAuth', {
-        lnurl: text,
-        walletID: context?.walletID,
-      }];
-    }
-
-    try {
-      const reply = await new Lnurl(url).fetchGet(url);
-
-      if (OpenCryptoPayPaymentLink.isOpenCryptoPayResponse(reply)) {
-        return ['SendDetailsRoot', {
-          screen: 'OpenCryptoPaySend',
-          params: {
-            plDetails: reply,
-            walletID: context?.walletID,
-          },
-        }];
-      }
-
-      if (reply.tag === Lnurl.TAG_PAY_REQUEST) {
-        return ['SendDetailsRoot', {
-          screen: 'ScanLndInvoice',
-          params: {
-            uri: text,
-            walletID: context?.walletID,
-          },
-        }];
-      }
-
-      if (reply.tag === Lnurl.TAG_WITHDRAW_REQUEST) {
-        return ['ReceiveDetailsRoot', {
-          screen: 'LNDCreateInvoice',
-          params: {
-            uri: text,
-            walletID: context?.walletID,
-          },
-        }];
-      }
-
-      throw new Error('Unsupported lnurl');
-    } catch (error) {
-      console.error(error);
-    }
-  }
-    
 }
 
 export default DeeplinkSchemaMatch;

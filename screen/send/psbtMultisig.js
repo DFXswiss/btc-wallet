@@ -29,16 +29,19 @@ const PsbtMultisig = () => {
   const { navigate, setParams } = navigation;
   const { colors } = useTheme();
   const [flatListHeight, setFlatListHeight] = useState(0);
+  // bip322SessionId is set only by the BIP-322 co-signing hand-off in contexts/wallet.context.tsx, which no
+  // reachable code triggers yet. Without it the screen is the plain multisig send flow, unchanged.
   const { walletID, psbtBase64, receivedPSBTBase64, launchedBy, bip322SessionId } = useRoute().params;
   const isBip322 = Boolean(bip322SessionId);
-  const [hasSigned, setHasSigned] = useState(isTxSigned);
-  const [isSignign, setIsSigning] = useState(false);
-  const [isBroadcasting, setIsBroadcasting] = useState(false);
-  const [isBiometricUseCapableAndEnabled, setIsBiometricUseCapableAndEnabled] = useState(false);
-  const bip322ResolvedRef = useRef(false);
   /** @type MultisigHDWallet */
   const wallet = wallets.find(w => w.getID() === walletID);
   const [psbt, setPsbt] = useState(bitcoin.Psbt.fromBase64(psbtBase64));
+  const [hasSigned, setHasSigned] = useState(Boolean(psbt && wallet.hasCosignerSignedPSBT(psbt)));
+  const [isSignign, setIsSigning] = useState(false);
+  const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const isBroadcastingRef = useRef(false);
+  const [isBiometricUseCapableAndEnabled, setIsBiometricUseCapableAndEnabled] = useState(false);
+  const bip322ResolvedRef = useRef(false);
   const data = new Array(wallet.getM());
   const stylesHook = StyleSheet.create({
     root: {
@@ -55,12 +58,6 @@ const PsbtMultisig = () => {
     },
     textFiat: {
       color: colors.alternativeTextColor,
-    },
-    provideSignatureButton: {
-      backgroundColor: colors.buttonDisabledBackgroundColor,
-    },
-    provideSignatureButtonText: {
-      color: colors.buttonTextColor,
     },
     vaultKeyCircle: {
       backgroundColor: colors.buttonDisabledBackgroundColor,
@@ -144,13 +141,6 @@ const PsbtMultisig = () => {
 
   useEffect(() => {
     Biometric.isBiometricUseCapableAndEnabled().then(setIsBiometricUseCapableAndEnabled);
-    return () => {
-      if (isBip322) {
-        const session = consumeBip322PendingSession(bip322SessionId);
-        if (session) session.reject(new Error('User cancelled BIP-322 signing'));
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -173,7 +163,12 @@ const PsbtMultisig = () => {
         { cancelable: false },
       );
     });
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      // Leaving the screen without a signature rejects the pending request; a resolved one is gone already.
+      const session = consumeBip322PendingSession(bip322SessionId);
+      if (session) session.reject(new Error('User cancelled BIP-322 signing'));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isBip322]);
 
@@ -203,7 +198,7 @@ const PsbtMultisig = () => {
 
     if (isBiometricUseCapableAndEnabled) {
       if (!(await Biometric.unlockWithBiometrics())) {
-        return;
+        return false;
       }
     }
 
@@ -215,24 +210,30 @@ const PsbtMultisig = () => {
     return result;
   };
 
-  const send = async (tx, fee) => {
-    await broadcast(tx);
+  const send = async (tx, feeSatoshi) => {
+    const didBroadcast = await broadcast(tx);
+    if (!didBroadcast) {
+      return;
+    }
     const txid = bitcoin.Transaction.fromHex(tx).getId();
     majorTomToGroundControl([], [], [txid]);
     ReactNativeHapticFeedback.trigger('notificationSuccess', { ignoreAndroidSystemSettings: false });
     const amount = formatBalanceWithoutSuffix(totalSat, BitcoinUnit.BTC, false);
     navigate('Success', {
-      fee: Number(fee),
+      fee: feeSatoshi,
       amount,
     });
     await new Promise(resolve => setTimeout(resolve, 3000)); // sleep to make sure network propagates
     fetchAndSaveWalletTransactions(walletID);
   };
 
-  const onConfirm = () => {
+  const onConfirm = async () => {
+    if (isBroadcastingRef.current) return;
+    isBroadcastingRef.current = true;
     setIsBroadcasting(true);
-
     if (isBip322) {
+      // BIP-322 mode: hand the simple signature to the pending request, never broadcast. The ref stays set
+      // after success, so a second tap cannot resolve twice while the screen closes.
       try {
         const signature = extractSimpleSignatureFromPsbt(psbt);
         const session = consumeBip322PendingSession(bip322SessionId);
@@ -241,6 +242,7 @@ const PsbtMultisig = () => {
         setIsBroadcasting(false);
         navigation.goBack();
       } catch (error) {
+        isBroadcastingRef.current = false;
         setIsBroadcasting(false);
         alert(error);
       }
@@ -248,24 +250,24 @@ const PsbtMultisig = () => {
     }
 
     try {
-      psbt.finalizeAllInputs();
-    } catch (_) {} // ignore if it is already finalized
+      try {
+        psbt.finalizeAllInputs();
+      } catch (_) {} // ignore if it is already finalized
 
-    if (launchedBy) {
-      // we must navigate back to the screen who requested psbt (instead of broadcasting it ourselves)
-      // most likely for LN channel opening
-      navigate(launchedBy, { psbt });
-      return;
-    }
+      if (launchedBy) {
+        // we must navigate back to the screen who requested psbt (instead of broadcasting it ourselves)
+        // most likely for LN channel opening
+        navigate(launchedBy, { psbt });
+        return;
+      }
 
-    try {
       const tx = psbt.extractTransaction().toHex();
-      const fee = new BigNumber(getFee()).dividedBy(100000000).toNumber();
-      send(tx, fee);
-      setIsBroadcasting(false);
+      await send(tx, getFee());
     } catch (error) {
-      setIsBroadcasting(false);
       alert(error);
+    } finally {
+      isBroadcastingRef.current = false;
+      setIsBroadcasting(false);
     }
   };
 
@@ -378,6 +380,11 @@ const PsbtMultisig = () => {
           </View>
         )}
       </View>
+      {canSignThisPsbt && (
+        <Text testID="PsbtMultisigHex" style={styles.hidden}>
+          {psbt.toHex()}
+        </Text>
+      )}
       {!canSignThisPsbt ? (
         <View style={styles.marginNotPartOfMultisig}>
           <BlueText style={styles.marginNotPartOfMultisigText}>{loc.multisig.not_part_of_multisig}</BlueText>
@@ -392,7 +399,7 @@ const PsbtMultisig = () => {
         <View style={styles.marginConfirmButton}>
           <BlueButton
             disabled={hasSigned || isConfirmEnabled()}
-            title={'Sign'}
+            title="Sign"
             isLoading={isSignign}
             onPress={onSign}
             testID="PsbtMultisigSignButton"
@@ -400,7 +407,7 @@ const PsbtMultisig = () => {
           <BlueSpacing10 />
           <BlueButton
             disabled={!isConfirmEnabled()}
-            loading={isBroadcasting}
+            isLoading={isBroadcasting}
             title={isBip322 ? loc.multisig.confirm : loc.send.confirm_sendNow}
             onPress={onConfirm}
             testID="PsbtMultisigConfirmButton"
@@ -412,6 +419,11 @@ const PsbtMultisig = () => {
 };
 
 const styles = StyleSheet.create({
+  // Holds the current PSBT for end-to-end tests; not shown.
+  hidden: {
+    width: 0,
+    height: 0,
+  },
   mstopcontainer: {
     flex: 1,
     flexDirection: 'row',
@@ -491,17 +503,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     flexWrap: 'wrap',
   },
-  provideSignatureButton: {
-    marginTop: 24,
-    marginLeft: 40,
-    height: 48,
-    borderRadius: 8,
-    flex: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 8,
-  },
-  provideSignatureButtonText: { fontWeight: '600', fontSize: 15 },
   vaultKeyText: { fontSize: 18, fontWeight: 'bold' },
   vaultKeyTextWrapper: { justifyContent: 'center', alignItems: 'center', paddingLeft: 16 },
   vaultKeyCircle: {
@@ -527,12 +528,6 @@ const styles = StyleSheet.create({
   marginConfirmButton: { marginTop: 16, marginHorizontal: 32, marginBottom: 48 },
   marginNotPartOfMultisig: { marginTop: 22, marginHorizontal: 32, marginBottom: 30, borderTopWidth: 1, borderTopColor: '#c4c4c4' },
   marginNotPartOfMultisigText: { fontSize: 18, fontWeight: 'bold', textAlign: 'center', paddingTop: 16 },
-  height80: {
-    height: 80,
-  },
-  footerSpacing: {
-    height: 100,
-  },
 });
 
 PsbtMultisig.navigationOptions = navigationStyle({ closeButton: true }, opts => ({ ...opts, title: loc.multisig.header }));

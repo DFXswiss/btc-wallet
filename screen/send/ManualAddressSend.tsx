@@ -4,18 +4,23 @@ import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 import navigationStyle from '../../components/navigationStyle';
 import { BlueButton, BlueSpacing40, BlueText } from '../../BlueComponents';
 import { ScrollView, TextInput } from 'react-native-gesture-handler';
-import { useNavigation, useRoute, useTheme } from '@react-navigation/native';
+import { ParamListBase, RouteProp, useNavigation, useRoute, useTheme } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import DeeplinkSchemaMatch from '../../class/deeplink-schema-match';
 import { BlueStorageContext } from '../../blue_modules/storage-context';
 import { useWalletContext } from '../../contexts/wallet.context';
-import { Chain } from '../../models/bitcoinUnits';
+import { AbstractWallet } from '../../class';
+import { getLightningWallet } from '../../helpers/lightning-wallet';
 import loc from '../../loc';
 
-const ManualAddressSend: React.FC = () => {
+type SendRouteParams = { walletID?: string };
+type NavigationRoute = Parameters<NativeStackNavigationProp<ParamListBase>['replace']>;
+
+const ManualAddressSend: React.FC & { navigationOptions?: ReturnType<typeof navigationStyle> } = () => {
   const { wallets } = useContext(BlueStorageContext);
   const { wallet: mainWallet } = useWalletContext();
-  const { params } = useRoute();
-  const { replace } = useNavigation();
+  const { params } = useRoute<RouteProp<{ params: SendRouteParams }, 'params'>>();
+  const { navigate } = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   const [address, setAddress] = useState('');
   const [disableContinue, setDisableContinue] = useState(true);
   const { colors } = useTheme();
@@ -38,18 +43,18 @@ const ManualAddressSend: React.FC = () => {
   };
 
   const onContinue = () => {
+    // replace does not leave ScanCodeSendStack; SendDetailsRoot is on the parent.
     if (DeeplinkSchemaMatch.isBothBitcoinAndLightning(address)) {
-      const selectedWallet = wallets.find(w => w.getID() === params?.walletID);
-      const lightningWallet = wallets.find(w => w.chain === Chain.OFFCHAIN);
+      const selectedWallet = wallets.find((w: AbstractWallet) => w.getID() === params?.walletID);
       const uri = DeeplinkSchemaMatch.isBothBitcoinAndLightning(address);
-      const destinationWallet = selectedWallet || lightningWallet || mainWallet;
-      const route = DeeplinkSchemaMatch.isBothBitcoinAndLightningOnWalletSelect(destinationWallet, uri);
+      const destinationWallet = selectedWallet || getLightningWallet(wallets) || mainWallet;
+      const route = DeeplinkSchemaMatch.isBothBitcoinAndLightningOnWalletSelect(destinationWallet, uri) as NavigationRoute;
       ReactNativeHapticFeedback.trigger('impactLight', { ignoreAndroidSystemSettings: false });
-      replace(...route);
+      navigate(...route);
     } else if (DeeplinkSchemaMatch.isPossiblyLightningDestination(address) || DeeplinkSchemaMatch.isPossiblyOnChainDestination(address)) {
-      DeeplinkSchemaMatch.navigationRouteFor({ url: address }, completionValue => {
+      DeeplinkSchemaMatch.navigationRouteFor({ url: address }, (completionValue: NavigationRoute) => {
         ReactNativeHapticFeedback.trigger('impactLight', { ignoreAndroidSystemSettings: false });
-        replace(...completionValue);
+        navigate(...completionValue);
       });
     }
   };
@@ -60,6 +65,7 @@ const ManualAddressSend: React.FC = () => {
         <BlueText style={styles.title}>{loc.send.text_address_or_invoice}</BlueText>
         <View style={[styles.inputContainer, stylesHook.inputContainer]}>
           <TextInput
+            testID="ManualAddressInput"
             placeholderTextColor="#65728A"
             value={address}
             onChangeText={handleOnChange}
@@ -70,7 +76,7 @@ const ManualAddressSend: React.FC = () => {
       </View>
       <KeyboardAvoidingView behavior={Platform.select({ ios: 'position' })} keyboardVerticalOffset={80}>
         <ScrollView style={styles.actionsContainer}>
-          <BlueButton title={loc._.continue} onPress={onContinue} disabled={disableContinue} />
+          <BlueButton testID="ManualAddressContinue" title={loc._.continue} onPress={onContinue} disabled={disableContinue} />
           <BlueSpacing40 />
         </ScrollView>
       </KeyboardAvoidingView>

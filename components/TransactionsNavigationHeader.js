@@ -19,10 +19,12 @@ export default class TransactionsNavigationHeader extends Component {
     width: PropTypes.number,
     showRBFWarning: PropTypes.bool,
     rightHeaderComponent: PropTypes.element,
+    headerOverlayHeight: PropTypes.number,
   };
 
   static defaultProps = {
     showRBFWarning: false,
+    headerOverlayHeight: 0,
   };
 
   static actionKeys = {
@@ -178,12 +180,12 @@ export default class TransactionsNavigationHeader extends Component {
   render() {
     const { hideBalance } = this.context;
     const balance =
-      !hideBalance &&
-      formatBalance(this.state.wallet.getBalance(), this.state.wallet.getPreferredBalanceUnit(), true).toString();
+      !hideBalance && formatBalance(this.state.wallet.getBalance(), this.state.wallet.getPreferredBalanceUnit(), true).toString();
 
     const stylesHook = StyleSheet.create({
       lineaderGradient: {
-        minHeight: this.props.showRBFWarning ? 100 : 140,
+        minHeight: (this.props.showRBFWarning ? 85 : 120) + this.props.headerOverlayHeight,
+        paddingTop: this.props.headerOverlayHeight > 0 ? this.props.headerOverlayHeight : 15,
       },
     });
 
@@ -197,6 +199,7 @@ export default class TransactionsNavigationHeader extends Component {
                 {this.state.wallet.getLabel()}
               </Text>
               <ToolTipMenu
+                testID="WalletBalanceButton"
                 onPress={this.changeWalletBalanceUnit}
                 ref={this.menuRef}
                 title={loc.wallets.balance}
@@ -204,35 +207,37 @@ export default class TransactionsNavigationHeader extends Component {
                 actions={
                   hideBalance
                     ? [
-                      {
-                        id: TransactionsNavigationHeader.actionKeys.WalletBalanceVisibility,
-                        text: loc.transactions.details_balance_show,
-                        icon: TransactionsNavigationHeader.actionIcons.Eye,
-                      },
-                    ]
+                        {
+                          id: TransactionsNavigationHeader.actionKeys.WalletBalanceVisibility,
+                          text: loc.transactions.details_balance_show,
+                          icon: TransactionsNavigationHeader.actionIcons.Eye,
+                        },
+                      ]
                     : [
-                      {
-                        id: TransactionsNavigationHeader.actionKeys.WalletBalanceVisibility,
-                        text: loc.transactions.details_balance_hide,
-                        icon: TransactionsNavigationHeader.actionIcons.EyeSlash,
-                      },
-                      {
-                        id: TransactionsNavigationHeader.actionKeys.CopyToClipboard,
-                        text: loc.transactions.details_copy,
-                        icon: TransactionsNavigationHeader.actionIcons.Clipboard,
-                      },
-                    ]
+                        {
+                          id: TransactionsNavigationHeader.actionKeys.WalletBalanceVisibility,
+                          text: loc.transactions.details_balance_hide,
+                          icon: TransactionsNavigationHeader.actionIcons.EyeSlash,
+                        },
+                        {
+                          id: TransactionsNavigationHeader.actionKeys.CopyToClipboard,
+                          text: loc.transactions.details_copy,
+                          icon: TransactionsNavigationHeader.actionIcons.Clipboard,
+                        },
+                      ]
                 }
               >
                 <View style={styles.balance}>
-                  {hideBalance ? <BluePrivateBalance /> : (
-                  <Text
-                    testID="WalletBalance"
-                    key={balance} // force component recreation on balance change. To fix right-to-left languages, like Farsi
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={styles.walletBalance}
-                  >
+                  {hideBalance ? (
+                    <BluePrivateBalance />
+                  ) : (
+                    <Text
+                      testID="WalletBalance"
+                      key={balance} // force component recreation on balance change. To fix right-to-left languages, like Farsi
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={styles.walletBalance}
+                    >
                       <PrivateText>{balance}</PrivateText>
                     </Text>
                   )}
@@ -326,5 +331,5 @@ const styles = StyleSheet.create({
   topContentContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-  }
+  },
 });

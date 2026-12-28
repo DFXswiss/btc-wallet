@@ -3,12 +3,12 @@ import RNFS from 'react-native-fs';
 import Share from 'react-native-share';
 import loc from '../loc';
 import { pick, types, errorCodes } from '@react-native-documents/picker';
-
-const isCancel = err => err && err.code === errorCodes.OPERATION_CANCELED;
 import { launchImageLibrary } from 'react-native-image-picker';
 import RNQRGenerator from 'rn-qr-generator';
 import { isDesktop } from '../blue_modules/environment';
 import alert from '../components/Alert';
+
+const isCancel = err => err && err.code === errorCodes.OPERATION_CANCELED;
 
 const writeFileAndExportToAndroidDestionation = async ({ filename, contents, destinationLocalizedString, destination }) => {
   const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE, {
@@ -24,11 +24,13 @@ const writeFileAndExportToAndroidDestionation = async ({ filename, contents, des
       await RNFS.writeFile(filePath, contents);
       alert(loc.formatString(loc._.file_saved, { filePath: filename, destination: destinationLocalizedString }));
     } catch (e) {
-      console.log(e);
+      // The message contains the full path, and filename is a wallet label at
+      // some call sites - report the code only.
+      const error = new Error('fs: writeFile to Android destination failed');
+      console.error(error.message, error, e?.code ?? 'write failed');
       alert(e.message);
     }
   } else {
-    console.log('Storage Permission: Denied');
     Alert.alert(loc.send.permission_storage_title, loc.send.permission_storage_denied_message, [
       {
         text: loc.send.open_settings,
@@ -50,9 +52,7 @@ const writeFileAndExport = async function (filename, contents) {
       url: 'file://' + filePath,
       saveToFiles: isDesktop,
     })
-      .catch(error => {
-        console.log(error);
-      })
+      .catch(() => {})
       .finally(() => {
         RNFS.unlink(filePath);
       });
@@ -125,7 +125,7 @@ const showImagePickerAndReadImage = () => {
                   reject(new Error(loc.send.qr_error_no_qrcode));
                 }
               })
-              .catch(error => {
+              .catch(() => {
                 reject(new Error(loc.send.qr_error_no_qrcode));
               });
           }
@@ -165,7 +165,7 @@ const showFilePickerAndReadFile = async function () {
               resolve({ data: false, uri: false });
             }
           })
-          .catch(error => {
+          .catch(() => {
             resolve({ data: false, uri: false });
           });
       });

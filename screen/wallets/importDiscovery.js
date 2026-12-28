@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState, useRef, useMemo } from 'react';
-import { ActivityIndicator, Alert, FlatList, LayoutAnimation, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, StyleSheet, View } from 'react-native';
 import { StackActions, useNavigation, useRoute, useTheme } from '@react-navigation/native';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 import { BlueButton, BlueButtonLink, BlueFormLabel, BlueSpacing10, BlueSpacing20, SafeBlueArea } from '../../BlueComponents';
@@ -10,6 +10,7 @@ import { HDSegwitBech32Wallet, MultisigHDWallet, WatchOnlyWallet } from '../../c
 import startImport from '../../class/wallet-import';
 import { BlueStorageContext } from '../../blue_modules/storage-context';
 import prompt from '../../helpers/prompt';
+import { walletCreatedRoute } from '../../helpers/wallet-created-route';
 
 const ImportWalletDiscovery = () => {
   const navigation = useNavigation();
@@ -42,22 +43,16 @@ const ImportWalletDiscovery = () => {
   const saveWallet = async (mainWallet, multisigWallet) => {
     if (importing.current) return;
     importing.current = true;
-
-    await addAndSaveWallet(mainWallet);
-
-    if (multisigWallet) {
-      await addAndSaveWallet(multisigWallet);
+    try {
+      await addAndSaveWallet(mainWallet);
+      if (multisigWallet) {
+        await addAndSaveWallet(multisigWallet);
+      }
+      navigation.dispatch(StackActions.replace(...walletCreatedRoute()));
+    } catch (e) {
+      Alert.alert(e.message);
+      importing.current = false;
     }
-
-    navigation.dispatch(
-      StackActions.replace('WalletsRoot', {
-        screen: 'AddLightning',
-        params: {
-          walletID: mainWallet.getID(),
-          isOnboarding: true,
-        },
-      }),
-    );
   };
 
   const tryMultisigBackup = backupText => {
@@ -73,9 +68,8 @@ const ImportWalletDiscovery = () => {
     const onProgress = data => setProgress(data);
 
     const onWallet = wallet => {
-      if(wallet.type === WatchOnlyWallet.type) return;
+      if (wallet.type === WatchOnlyWallet.type) return;
 
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       const id = wallet.getID();
       let subtitle;
       try {
@@ -104,13 +98,13 @@ const ImportWalletDiscovery = () => {
     task.current = startImport(possibleSecret, askPassphrase, searchAccounts, onProgress, onWallet, onPassword);
 
     task.current.promise
-      .then(({ cancelled, wallets}) => {
+      .then(({ cancelled, wallets }) => {
         const w = wallets.filter(w => w.type !== WatchOnlyWallet.type);
 
         if (cancelled) return;
         if (w.length === 1) {
           saveWallet(w[0], multisig);
-          if(multisig) onWallet(multisig);
+          if (multisig) onWallet(multisig);
         }
         if (w.length === 0) {
           ReactNativeHapticFeedback.trigger('impactLight', { ignoreAndroidSystemSettings: false });
@@ -121,7 +115,6 @@ const ImportWalletDiscovery = () => {
         Alert.alert('import error', e.message);
       })
       .finally(() => {
-        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         setLoading(false);
       });
 
@@ -183,6 +176,7 @@ const ImportWalletDiscovery = () => {
         <BlueSpacing10 />
         <View style={styles.buttonContainer}>
           <BlueButton
+            testID="DiscoveryImportButton"
             disabled={wallets.length === 0}
             title={loc.wallets.import_do_import}
             onPress={() => saveWallet(wallets[selected].wallet)}

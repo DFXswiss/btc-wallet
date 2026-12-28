@@ -75,7 +75,7 @@ const NewWalletPanel = ({ onPress }) => {
         style={[
           nStyles.container,
           nStylesHooks.container,
-          { backgroundColor: WalletGradient.createWallet() },
+          { backgroundColor: colors.lightButton },
           isLargeScreen ? {} : { width: itemWidth },
         ]}
       >
@@ -174,10 +174,10 @@ const WalletCarouselItem = ({ item, index, onPress, handleLongPress, isSelectedW
     walletTransactionUpdateStatus === true || walletTransactionUpdateStatus === item.getID()
       ? loc.transactions.updating
       : item.getBalance() !== 0 && item.getLatestTransactionTime() === 0
-      ? loc.wallets.pull_to_refresh
-      : item.getTransactions().find(tx => tx.confirmations === 0)
-      ? loc.transactions.pending
-      : transactionTimeToReadable(item.getLatestTransactionTime());
+        ? loc.wallets.pull_to_refresh
+        : item.getTransactions().find(tx => tx.confirmations === 0)
+          ? loc.transactions.pending
+          : transactionTimeToReadable(item.getLatestTransactionTime());
 
   const balance = !item.hideBalance && formatBalance(Number(item.getBalance()), item.getPreferredBalanceUnit(), true);
 
@@ -292,8 +292,7 @@ const WalletsCarousel = forwardRef((props, ref) => {
   }));
 
   const onScrollToIndexFailed = error => {
-    console.log('onScrollToIndexFailed');
-    console.log(error);
+    console.debug('WalletsCarousel: scrollToIndex failed, falling back to scrollToOffset', error);
     flatListRef.current.scrollToOffset({ offset: error.averageItemLength * error.index, animated: true });
     setTimeout(() => {
       if (props.data.length !== 0 && flatListRef.current !== null) {

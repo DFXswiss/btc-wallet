@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
   InteractionManager,
@@ -11,7 +11,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-  Image
+  Image,
 } from 'react-native';
 import { useNavigation, useRoute, useTheme, useFocusEffect } from '@react-navigation/native';
 import Share from 'react-native-share';
@@ -41,9 +41,42 @@ import useInputAmount from '../../hooks/useInputAmount';
 import NetworkTransactionFees from '../../models/networkTransactionFees';
 const currency = require('../../blue_modules/currency');
 
+// Pure decision for a wallet switch on the receive screen. Kept at module
+// scope (no component state) so it is unit-testable without rendering.
+// Returns { action: 'none' | 'navigate' | 'reset', target? }.
+export const resolveWalletChange = (newWallet, currentWalletId) => {
+  if (!newWallet || newWallet.getID() === currentWalletId) return { action: 'none' };
+  if (newWallet.chain !== Chain.ONCHAIN) {
+    return {
+      action: 'navigate',
+      target: { name: newWallet.isPosMode ? 'PosReceive' : 'LNDReceive', params: { walletID: newWallet.getID() } },
+    };
+  }
+  return { action: 'reset' };
+};
+
+// Resets the whole pending-payment watcher + input state so nothing (view
+// flags, balance baselines, eta, poll cadence, stale bip21 string, custom
+// amount/label) leaks across wallets. Setters are injected so it can be
+// unit-tested in isolation.
+export const resetReceiveState = setters => {
+  setters.setShowAddress(false);
+  setters.setShowPendingBalance(false);
+  setters.setShowConfirmedBalance(false);
+  setters.setDisplayBalance('');
+  setters.setEta('');
+  setters.setInitialConfirmed(0);
+  setters.setInitialUnconfirmed(0);
+  setters.setIntervalMs(5000);
+  setters.setBip21encoded(undefined);
+  setters.setCustomLabel('');
+  setters.resetInput();
+};
+
 const ReceiveDetails = () => {
   const { walletID, address } = useRoute().params;
-  const { wallets, saveToDisk, sleep, isElectrumDisabled, refreshAllWalletTransactions, revalidateBalancesInterval} = useContext(BlueStorageContext);
+  const { wallets, saveToDisk, sleep, isElectrumDisabled, refreshAllWalletTransactions, revalidateBalancesInterval } =
+    useContext(BlueStorageContext);
   const wallet = wallets.find(w => w.getID() === walletID);
   const [customLabel, setCustomLabel] = useState('');
   const [bip21encoded, setBip21encoded] = useState();
@@ -59,14 +92,9 @@ const ReceiveDetails = () => {
   const [initialUnconfirmed, setInitialUnconfirmed] = useState(0);
   const [displayBalance, setDisplayBalance] = useState('');
   const fetchAddressInterval = useRef();
-  const { inputProps, amountSats, formattedUnit, changeToNextUnit } = useInputAmount();
+  const { inputProps, amountSats, formattedUnit, changeToNextUnit, resetInput } = useInputAmount();
 
   const stylesHook = StyleSheet.create({
-    modalContent: {
-      backgroundColor: colors.modal,
-      borderTopColor: colors.foregroundColor,
-      borderWidth: colors.borderWidth,
-    },
     customAmount: {
       borderColor: colors.formBorder,
       borderBottomColor: colors.formBorder,
@@ -81,14 +109,8 @@ const ReceiveDetails = () => {
     rootBackgroundColor: {
       backgroundColor: colors.elevated,
     },
-    amount: {
-      color: colors.foregroundColor,
-    },
     label: {
       color: colors.foregroundColor,
-    },
-    modalButton: {
-      backgroundColor: colors.modalButton,
     },
   });
 
@@ -104,8 +126,6 @@ const ReceiveDetails = () => {
 
   // re-fetching address balance periodically
   useEffect(() => {
-    console.log('receive/defails - useEffect');
-
     if (fetchAddressInterval.current) {
       // interval already exists, lets cleanup it and recreate, so theres no duplicate intervals
       clearInterval(fetchAddressInterval.current);
@@ -118,9 +138,7 @@ const ReceiveDetails = () => {
         const address2use = address || decoded.address;
         if (!address2use) return;
 
-        console.log('checking address', address2use, 'for balance...');
         const balance = await BlueElectrum.getBalanceByAddress(address2use);
-        console.log('...got', balance);
 
         if (balance.unconfirmed > 0) {
           if (initialConfirmed === 0 && initialUnconfirmed === 0) {
@@ -189,7 +207,7 @@ const ReceiveDetails = () => {
           }
         }
       } catch (error) {
-        console.log(error);
+        console.warn('receiveDetails: balance poll tick failed, retrying next tick', error);
       }
     }, intervalMs);
   }, [bip21encoded, address, initialConfirmed, initialUnconfirmed, intervalMs, refreshAllWalletTransactions, walletID]);
@@ -260,11 +278,12 @@ const ReceiveDetails = () => {
         <KeyboardAvoidingView enabled={!Platform.isPad} behavior="position" keyboardVerticalOffset={50}>
           <View style={styles.scrollBody}>
             <QRCodeComponent value={bip21encoded} />
-            <BlueCopyTextToClipboard text={isCustom ? bip21encoded : address} textStyle={{ marginVertical: 24 }} />
+            <BlueCopyTextToClipboard text={isCustom ? bip21encoded : address} textStyle={styles.copyText} />
           </View>
           <View style={styles.share}>
             <View style={[styles.customAmount, stylesHook.customAmount]}>
               <TextInput
+                testID="ReceiveAmountInput"
                 placeholderTextColor="#81868e"
                 placeholder="Amount (optional)"
                 style={[styles.customAmountText, stylesHook.customAmountText]}
@@ -304,7 +323,6 @@ const ReceiveDetails = () => {
   };
 
   const obtainWalletAddress = useCallback(async () => {
-    console.log('receive/details - componentDidMount');
     wallet.setUserHasSavedExport(true);
     let newAddress;
     if (address) {
@@ -374,19 +392,28 @@ const ReceiveDetails = () => {
   }, [amountSats, customLabel]);
 
   const handleShareButtonPressed = () => {
-    Share.open({ message: bip21encoded }).catch(error => console.log(error));
+    Share.open({ message: bip21encoded }).catch(() => {});
   };
 
   const onWalletChange = id => {
-    if (id === wallet?.getID()) return;
-
     const newWallet = wallets.find(w => w.getID() === id);
-    if (!newWallet) return;
+    const decision = resolveWalletChange(newWallet, wallet?.getID());
+    if (decision.action === 'none') return;
+    if (decision.action === 'navigate') return decision.target;
 
-    if (newWallet.chain !== Chain.ONCHAIN) {
-      return { name: newWallet.isPosMode ? 'PosReceive' : 'LNDReceive', params: { walletID: id } };
-    }
-
+    resetReceiveState({
+      setShowAddress,
+      setShowPendingBalance,
+      setShowConfirmedBalance,
+      setDisplayBalance,
+      setEta,
+      setInitialConfirmed,
+      setInitialUnconfirmed,
+      setIntervalMs,
+      setBip21encoded,
+      setCustomLabel,
+      resetInput,
+    });
     setParams({ walletID: id, address: null });
   };
 
@@ -408,14 +435,8 @@ const ReceiveDetails = () => {
 };
 
 const styles = StyleSheet.create({
-  modalContent: {
-    padding: 22,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    minHeight: 350,
-    height: 350,
+  copyText: {
+    marginVertical: 24,
   },
   customAmount: {
     flexDirection: 'row',
@@ -443,26 +464,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  link: {
-    marginVertical: 16,
-    paddingHorizontal: 32,
-  },
-  amount: {
-    fontWeight: '600',
-    fontSize: 36,
-    textAlign: 'center',
-  },
   label: {
     fontWeight: '600',
     textAlign: 'center',
     paddingBottom: 24,
-  },
-  modalButton: {
-    paddingVertical: 14,
-    paddingHorizontal: 70,
-    maxWidth: '80%',
-    borderRadius: 50,
-    fontWeight: '700',
   },
   customAmountText: {
     flex: 1,
@@ -470,17 +475,17 @@ const styles = StyleSheet.create({
     minHeight: 33,
   },
   pickerContainer: { marginHorizontal: 16 },
-  inputUnit:{
+  inputUnit: {
     color: '#81868e',
     fontSize: 16,
     marginRight: 10,
     marginLeft: 10,
   },
-  changeToNextUnitButton:{
+  changeToNextUnitButton: {
     borderLeftColor: '#676b71',
     borderLeftWidth: 1,
     paddingHorizontal: 10,
-  }
+  },
 });
 
 ReceiveDetails.navigationOptions = navigationStyle(

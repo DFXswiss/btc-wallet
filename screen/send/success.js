@@ -31,10 +31,6 @@ const Success = () => {
       color: colors.alternativeTextColor2,
     },
   });
-  useEffect(() => {
-    console.log('send/success - useEffect');
-  }, []);
-
   return (
     <SafeAreaView style={[styles.root, stylesHook.root]}>
       <SuccessView
@@ -45,7 +41,7 @@ const Success = () => {
         onDonePressed={onDonePressed}
       />
       <View style={styles.buttonContainer}>
-        <BlueButton onPress={onDonePressed} title={loc.send.success_done} />
+        <BlueButton testID="SendSuccessDone" onPress={onDonePressed} title={loc.send.success_done} />
       </View>
     </SafeAreaView>
   );
@@ -53,7 +49,15 @@ const Success = () => {
 
 export default Success;
 
-export const SuccessView = ({ amount, amountUnit, fee = 0, invoiceDescription, shouldAnimate = true, paymentHash, walletID }) => {
+export const SuccessView = ({
+  amount,
+  amountUnit,
+  fee = undefined,
+  invoiceDescription,
+  shouldAnimate = true,
+  paymentHash = undefined,
+  walletID = undefined,
+}) => {
   const { navigate } = useNavigation();
   const [animationFinished, setAnimationFinished] = useState(false);
   const [isRepeatable, setIsRepeatable] = useState(false);
@@ -112,7 +116,9 @@ export const SuccessView = ({ amount, amountUnit, fee = 0, invoiceDescription, s
         {amount && (
           <BlueCard style={styles.amount}>
             <View style={styles.view}>
-              <Text style={[styles.amountValue, stylesHook.amountValue]}>{amount}</Text>
+              <Text testID="SuccessAmount" style={[styles.amountValue, stylesHook.amountValue]}>
+                {amount}
+              </Text>
               <Text style={[styles.amountUnit, stylesHook.amountUnit]}>{' ' + loc.units[amountUnit]}</Text>
             </View>
             <View style={styles.memo}>
@@ -153,9 +159,9 @@ export const SuccessView = ({ amount, amountUnit, fee = 0, invoiceDescription, s
           )}
         </View>
         <BlueCard style={styles.amount}>
-          {amount < 0 && (
+          {fee !== undefined && (
             <View style={styles.view}>
-              <Text style={styles.feeText}>
+              <Text style={styles.feeText} testID="SuccessFee">
                 {loc.send.create_fee.toLowerCase()}: {Math.abs(fee)} {loc.units[BitcoinUnit.SATS]}
               </Text>
             </View>
@@ -171,7 +177,7 @@ export const SuccessView = ({ amount, amountUnit, fee = 0, invoiceDescription, s
                 screen: 'LnurlPay',
                 params: {
                   lnurl,
-                  walletID
+                  walletID,
                 },
               });
             }}
@@ -190,6 +196,8 @@ SuccessView.propTypes = {
   fee: PropTypes.number,
   invoiceDescription: PropTypes.string,
   shouldAnimate: PropTypes.bool,
+  paymentHash: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
+  walletID: PropTypes.string,
 };
 
 const styles = StyleSheet.create({

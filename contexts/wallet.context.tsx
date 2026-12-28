@@ -2,6 +2,7 @@ import React, { createContext, PropsWithChildren, useContext, useMemo } from 're
 import { BlueStorageContext } from '../blue_modules/storage-context';
 import { useAuth } from '../api/dfx/hooks/auth.hook';
 import { AbstractWallet } from '../class';
+import { reportError } from '../helpers/errors';
 import { navigate, navigationRef } from '../NavigationService';
 import { BIP322_INCOMPLETE_PSBT, consumeBip322PendingSession, newBip322SessionId, registerBip322PendingSession } from '../class/bip322';
 
@@ -21,7 +22,7 @@ export function useWalletContext(): WalletInterface {
   return useContext(WalletContext);
 }
 
-export function WalletContextProvider(props: PropsWithChildren<any>): JSX.Element {
+export function WalletContextProvider(props: PropsWithChildren<any>): React.JSX.Element {
   const { wallets, walletsInitialized, saveToDisk } = useContext(BlueStorageContext);
   const { getSignMessage } = useAuth();
 
@@ -60,8 +61,11 @@ export function WalletContextProvider(props: PropsWithChildren<any>): JSX.Elemen
         try {
           return await wallet?.signMessage(message, address);
         } catch (e: any) {
+          // Only the BIP-322 co-signing hand-off (error code BIP322_INCOMPLETE_PSBT) leaves the develop path.
+          // Nothing reachable throws that code yet: MultisigHDWallet.signMessage is the inherited one, and
+          // signMessageBip322() has no caller. Every other error is reported and rethrown as before.
           if (e?.code !== BIP322_INCOMPLETE_PSBT) {
-            console.error(e.message, e.code);
+            reportError('signMessage failed', e);
             throw e;
           }
           if (!navigationRef.current) {

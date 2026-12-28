@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { Icon } from 'react-native-elements';
 import { useRoute, useNavigation, useTheme, useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chain } from '../../models/bitcoinUnits';
 import navigationStyle from '../../components/navigationStyle';
 import { MultisigHDWallet, WatchOnlyWallet } from '../../class';
@@ -36,9 +37,12 @@ import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 import Config from 'react-native-config';
 
 import { LightningLdsWallet } from '../../class/wallets/lightning-lds-wallet';
+import { SparkWallet } from '../../class/wallets/spark-wallet';
 import BoltCard from '../../class/boltcard';
 import scanqrHelper from '../../helpers/scan-qr';
 import DfxServicesButtons from '../../components/DfxServicesButtons';
+import RetiredLdsNotice from '../../components/RetiredLdsNotice';
+import { isRetiredLdsWallet } from '../../helpers/lightning-wallet';
 
 const fs = require('../../blue_modules/fs');
 
@@ -48,30 +52,26 @@ const buttonFontSize =
     : PixelRatio.roundToNearestPixel(Dimensions.get('window').width / 26);
 
 const Asset = ({ navigation }) => {
-  const {
-    wallets,
-    saveToDisk,
-    setSelectedWallet,
-    walletTransactionUpdateStatus,
-    revalidateBalancesInterval,
-  } = useContext(BlueStorageContext);
+  const { wallets, saveToDisk, setSelectedWallet, walletTransactionUpdateStatus, revalidateBalancesInterval } =
+    useContext(BlueStorageContext);
   const { name, params } = useRoute();
   const walletID = params.walletID;
   const [isLoading, setIsLoading] = useState(false);
   const multisigWallet = useMemo(() => wallets.find(w => w.type === MultisigHDWallet.type), [wallets]);
   const wallet = useMemo(() => wallets.find(w => w.getID() === walletID), [wallets, walletID]);
-  const [itemPriceUnit, setItemPriceUnit] = useState(wallet.getPreferredBalanceUnit());
-  const [dataSource, setDataSource] = useState(wallet.getTransactions(15));
+  const [itemPriceUnit, setItemPriceUnit] = useState(() => wallet?.getPreferredBalanceUnit());
+  const [dataSource, setDataSource] = useState(() => wallet?.getTransactions(15) ?? []);
   const [timeElapsed, setTimeElapsed] = useState(0);
   const [limit, setLimit] = useState(15);
   const [pageSize, setPageSize] = useState(20);
-  const { setParams, setOptions, navigate } = useNavigation();
+  const { setParams, setOptions, navigate, goBack } = useNavigation();
   const { colors, scanImage } = useTheme();
   const walletActionButtonsRef = useRef();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const headerOverlayHeight = insets.top + 44;
   const [fContainerHeight, setFContainerHeight] = useState(0);
   const elapsedTimeInterval = useRef(null);
-
 
   const stylesHook = StyleSheet.create({
     listHeaderText: {
@@ -79,19 +79,6 @@ const Asset = ({ navigation }) => {
     },
     list: {
       backgroundColor: colors.background,
-    },
-    dfxContainer: {
-      backgroundColor: '#0A345A',
-      alignItems: 'center',
-      height: 110,
-    },
-    dfxButtonContainer: {
-      flexGrow: 1,
-      flexDirection: 'row',
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginVertical: 10,
-      gap: 10,
     },
   });
 
@@ -103,6 +90,7 @@ const Asset = ({ navigation }) => {
    * @returns {Array}
    */
   const getTransactionsSliced = (lmt = Infinity) => {
+    if (!wallet) return [];
     let txs = wallet.getTransactions();
     for (const tx of txs) {
       tx.sort_ts = +new Date(tx.received);
@@ -142,13 +130,13 @@ const Asset = ({ navigation }) => {
     }
   }, []);
 
-
   useEffect(() => {
     setOptions({ headerTitle: walletTransactionUpdateStatus === walletID ? loc.transactions.updating : '' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [walletTransactionUpdateStatus]);
 
   useEffect(() => {
+    if (!wallet) return;
     setIsLoading(true);
     setLimit(15);
     setPageSize(20);
@@ -158,7 +146,7 @@ const Asset = ({ navigation }) => {
     setSelectedWallet(wallet.getID());
     setDataSource(wallet.getTransactions(15));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walletID]);
+  }, [walletID, wallet]);
 
   useEffect(() => {
     const newWallet = wallets.find(w => w.getID() === walletID);
@@ -176,7 +164,6 @@ const Asset = ({ navigation }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallets]);
 
-
   // if description of transaction has been changed we want to show new one
   useFocusEffect(
     useCallback(() => {
@@ -184,7 +171,10 @@ const Asset = ({ navigation }) => {
     }, []),
   );
 
+  const isSpark = () => wallet?.type === SparkWallet.type;
+
   const isLightning = () => {
+    if (isSpark()) return false;
     const w = wallet;
     if (w && w.chain === Chain.OFFCHAIN) {
       return true;
@@ -233,7 +223,13 @@ const Asset = ({ navigation }) => {
   };
 
   const renderItem = item => (
-    <TransactionListItem item={item.item} itemPriceUnit={itemPriceUnit} timeElapsed={timeElapsed} walletID={walletID} />
+    <TransactionListItem
+      item={item.item}
+      itemPriceUnit={itemPriceUnit}
+      timeElapsed={timeElapsed}
+      walletID={walletID}
+      testID={`TransactionRow${item.index}`}
+    />
   );
 
   const importPsbt = base64Psbt => {
@@ -263,7 +259,6 @@ const Asset = ({ navigation }) => {
       const route = DeeplinkSchemaMatch.isBothBitcoinAndLightningOnWalletSelect(wallet, uri);
       ReactNativeHapticFeedback.trigger('impactLight', { ignoreAndroidSystemSettings: false });
       navigate(...route);
-
     } else if (DeeplinkSchemaMatch.isLnUrl(value)) {
       navigate('SendDetailsRoot', { screen: 'LnurlNavigationForwarder', params: { lnurl: value, walletID } });
     } else {
@@ -386,7 +381,7 @@ const Asset = ({ navigation }) => {
       case LightningLdsWallet.type:
         return (
           <TouchableOpacity onPress={handleGoToBoltCard} style={styles.boltcardButton}>
-            <Image source={require('../../img/pay-card-link.png')} style={{ width: 1.3 * 30, height: 30 }} />
+            <Image source={require('../../img/pay-card-link.png')} style={styles.payCardImage} />
             <Text style={stylesHook.listHeaderText}>{loc.boltcard.pay_card}</Text>
           </TouchableOpacity>
         );
@@ -396,6 +391,9 @@ const Asset = ({ navigation }) => {
     }
   };
 
+  // Wallet can become undefined mid-render when it is deleted while this screen is still mounted.
+  if (!wallet) return null;
+
   return (
     <View style={styles.flex}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent animated />
@@ -403,6 +401,7 @@ const Asset = ({ navigation }) => {
         navigation={navigation}
         wallet={wallet}
         width={width}
+        headerOverlayHeight={headerOverlayHeight}
         onWalletChange={passedWallet =>
           InteractionManager.runAfterInteractions(async () => {
             setItemPriceUnit(passedWallet.getPreferredBalanceUnit());
@@ -411,9 +410,23 @@ const Asset = ({ navigation }) => {
         }
         rightHeaderComponent={renderRightHeaderComponent()}
       />
-      {!isMultiSig() && (
-        <DfxServicesButtons walletID={wallet.getID()} />
+      {Platform.OS === 'android' && (
+        <View style={[styles.navHeader, { top: insets.top }]}>
+          <TouchableOpacity accessibilityRole="button" testID="NavigationGoBack" style={styles.walletDetails} onPress={() => goBack()}>
+            <Icon name="arrow-back" type="material" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+          <Text style={styles.navHeaderTitle}>{walletTransactionUpdateStatus === walletID ? loc.transactions.updating : ''}</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            testID="Settings"
+            style={styles.walletDetails}
+            onPress={() => walletID && navigate('Settings', { walletID })}
+          >
+            <Icon name="more-horiz" type="material" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
       )}
+      {isRetiredLdsWallet(wallet) ? <RetiredLdsNotice /> : !isMultiSig() && <DfxServicesButtons walletID={wallet.getID()} />}
       {isLightningTestnet() && (
         <View style={styles.testnetBanner}>
           <Text>Testnet</Text>
@@ -470,7 +483,7 @@ const Asset = ({ navigation }) => {
           icon={
             <View style={styles.scanIconContainer}>
               <Image resizeMode="stretch" source={scanImage} />
-              <Image style={{ width: 20, height: 20 }} source={require('../../img/nfc.png')} />
+              <Image style={styles.nfcImage} source={require('../../img/nfc.png')} />
             </View>
           }
           text={loc.send.details_scan}
@@ -495,36 +508,66 @@ const Asset = ({ navigation }) => {
 
 export default Asset;
 
-Asset.navigationOptions = navigationStyle({}, (options, { navigation, route }) => ({
-  ...options,
-  headerStyle: {
-    backgroundColor: 'transparent',
-    borderBottomWidth: 0,
-    elevation: 0,
-    shadowOffset: { height: 0, width: 0 },
-  },
-  headerRight: () => (
-    <TouchableOpacity
-      accessibilityRole="button"
-      testID="Settings"
-      style={styles.walletDetails}
-      onPress={() => {
-        route?.params?.walletID &&
-          navigation.navigate('Settings', {
-            walletID: route?.params?.walletID,
-          });
-      }}
-    >
-      <Icon name="more-horiz" type="material" size={22} color="#FFFFFF" />
-    </TouchableOpacity>
-  ),
-}));
+Asset.navigationOptions = navigationStyle({}, (options, { navigation, route }) => {
+  if (Platform.OS === 'android') {
+    return {
+      ...options,
+      headerShown: false,
+    };
+  }
+
+  return {
+    ...options,
+    headerTransparent: true,
+    headerStyle: {
+      backgroundColor: 'transparent',
+    },
+    headerRight: () => (
+      <TouchableOpacity
+        accessibilityRole="button"
+        testID="Settings"
+        style={styles.walletDetails}
+        onPress={() => {
+          route?.params?.walletID &&
+            navigation.navigate('Settings', {
+              walletID: route?.params?.walletID,
+            });
+        }}
+      >
+        <Icon name="more-horiz" type="material" size={22} color="#FFFFFF" />
+      </TouchableOpacity>
+    ),
+  };
+});
 
 Asset.propTypes = {
   navigation: PropTypes.shape(),
 };
 
 const styles = StyleSheet.create({
+  navHeader: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    zIndex: 1,
+  },
+  navHeaderTitle: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  payCardImage: {
+    width: 1.3 * 30,
+    height: 30,
+  },
+  nfcImage: {
+    width: 20,
+    height: 20,
+  },
   flex: {
     flex: 1,
   },
@@ -579,8 +622,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  tileImageStyle: {
-    borderRadius: 5,
   },
 });

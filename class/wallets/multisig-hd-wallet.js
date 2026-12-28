@@ -246,6 +246,9 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
    */
   _getXpubFromCosigner(cosigner) {
     const index = this._cosigners.indexOf(cosigner);
+    if (!cosigner || index === -1) {
+      throw new Error('Invalid cosigner or cosigners not initialized');
+    }
     if (this._cosignersXpubs[index]) return this._cosignersXpubs[index];
 
     if (MultisigHDWallet.isXprvString(cosigner)) cosigner = MultisigHDWallet.convertXprvToXpub(cosigner);
@@ -474,14 +477,18 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
       } else {
         if (coordinationSetup) {
           const seedCosigner = this._cosigners[index];
-          const xpub = this._getXpubFromCosigner(seedCosigner) ?? this.convertXpubToMultisignatureXpub(
-            MultisigHDWallet.seedToXpub(
-              seedCosigner,
-              this._cosignersCustomPaths[index] || this._derivationPath,
-              this._cosignersPassphrases[index],
-            ),
-          );
-          const fingerprint = this._cosignersFingerprints[index] ?? MultisigHDWallet.mnemonicToFingerprint(this._cosigners[index], this._cosignersPassphrases[index]);
+          const xpub =
+            this._getXpubFromCosigner(seedCosigner) ??
+            this.convertXpubToMultisignatureXpub(
+              MultisigHDWallet.seedToXpub(
+                seedCosigner,
+                this._cosignersCustomPaths[index] || this._derivationPath,
+                this._cosignersPassphrases[index],
+              ),
+            );
+          const fingerprint =
+            this._cosignersFingerprints[index] ??
+            MultisigHDWallet.mnemonicToFingerprint(this._cosigners[index], this._cosignersPassphrases[index]);
           ret += fingerprint + ': ' + xpub + '\n';
         } else {
           ret += 'seed: ' + this._cosigners[index];
@@ -1346,7 +1353,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
         try {
           const relativePath = derivation.path.split('/').slice(-2).join('/');
           const child = masterNode.derivePath(relativePath);
-          
+
           if (psbt.inputHasPubkey(0, child.publicKey)) {
             return true;
           }

@@ -2,13 +2,110 @@ default_platform(:ios)
 
 PROFILE_NAME = "match AppStore swiss.dfx.bitcoin"
 
+def get_api_key
+  app_store_connect_api_key(
+    key_id: ENV["FASTLANE_APPLE_API_KEY_ID"],
+    issuer_id: ENV["FASTLANE_APPLE_API_ISSUER_ID"],
+    key_filepath: ENV["FASTLANE_APPLE_API_KEY_PATH"],
+  )
+end
+
+# Every lane that builds the Release configuration hits the Xcode "Upload Debug
+# Symbols to Sentry" build phase. The Sentry server is retired and the workflows
+# set SENTRY_DISABLE_AUTO_UPLOAD=true, so that phase uploads nothing; this check
+# still requires the variables, which are passed but unused.
+def require_sentry_env!
+  %w[SENTRY_AUTH_TOKEN SENTRY_URL SENTRY_ORG SENTRY_PROJECT].each do |var|
+    UI.user_error!("#{var} is required for a Release-configuration build") if ENV.fetch(var, "").empty?
+  end
+end
+
+# react-native-config reads ENVFILE when supplied. The release overlay keeps the
+# Breez key out of tracked files and process output; it is written via File I/O
+# only — never interpolated into a Fastlane `sh` command or UI message — then
+# removed from an owned private directory after the lane restores its caller's
+# ENVFILE value.
+require "fileutils"
+require "tmpdir"
+
+def require_breez_env!
+  UI.user_error!("BREEZ_API_KEY is required for a Release-configuration build") if ENV.fetch("BREEZ_API_KEY", "").empty?
+end
+
+def breez_overlay_ready?(path)
+  return false unless path && File.lstat(path).file?
+  return false unless (File.lstat(path).mode & 0o777) == 0o600
+  File.foreach(path) { |line| return true if line.match?(/\ABREEZ_API_KEY=[^\s#]+/) }
+  false
+end
+
+def with_breez_overlay
+  require_breez_env!
+  src = File.expand_path("../../.env.prd", __dir__)
+  UI.user_error!(".env.prd is missing; cannot build a release overlay") unless File.file?(src)
+
+  previous_envfile = ENV["ENVFILE"]
+  overlay_dir = Dir.mktmpdir("breez-env-")
+  overlay = File.join(overlay_dir, "env")
+  begin
+    FileUtils.cp(src, overlay)
+    File.chmod(0o600, overlay)
+    File.open(overlay, "a") { |f| f.write("\nBREEZ_API_KEY=#{ENV.fetch("BREEZ_API_KEY")}\n") }
+    ENV["ENVFILE"] = overlay
+    unless breez_overlay_ready?(overlay)
+      UI.user_error!("failed to write a BREEZ_API_KEY overlay for the release build")
+    end
+    yield
+  ensure
+    previous_envfile.nil? ? ENV.delete("ENVFILE") : ENV["ENVFILE"] = previous_envfile
+    FileUtils.remove_entry_secure(overlay_dir) if File.directory?(overlay_dir) && !File.symlink?(overlay_dir)
+  end
+end
+
+# Run `deliver` (App Store listing push) as best-effort: a failure is logged
+# loudly but does NOT fail the lane. While the app has no editable App Store
+# version yet (TestFlight-only), `deliver` cannot create the first version via
+# the API — that is a one-time App Store Connect bootstrap, not a repo problem.
+# The TestFlight binary (the release-critical step) has already been uploaded.
+def deliver_best_effort(**options)
+  deliver(**options)
+rescue => e
+  UI.error("================ App Store listing NOT updated ================")
+  UI.error("`deliver` failed and was skipped (best-effort) — exit stays 0.")
+  UI.error("deliver error: #{e.message}")
+  UI.important("Expected while the app is TestFlight-only with no editable App Store version.")
+  UI.important("ACTION: create the first App Store version once in App Store Connect; the next release then syncs the listing automatically.")
+  UI.error("===============================================================")
+end
+
+# Single source of truth for tag -> marketing version + version code.
+# Mirrored in android/fastlane/Fastfile. Wraps scripts/release-version.sh.
+def resolve_release_info(raw_tag)
+  out = Dir.chdir("../..") { sh("bash", "scripts/release-version.sh", raw_tag) }
+  info = {
+    "release_tag" => out[/release_tag=(.+)/, 1]&.strip,
+    "marketing_version" => out[/marketing_version=(.+)/, 1]&.strip,
+    "version_code" => out[/version_code=(\d+)/, 1]&.strip,
+  }
+  missing = info.select { |_, v| v.nil? || v.empty? }.keys
+  UI.user_error!("release-info generator missing keys: #{missing.join(', ')}") unless missing.empty?
+  # `dev` sentinel (versionCode=0) is local-only — stores reject build number 0.
+  if info["version_code"].to_i <= 0
+    UI.user_error!("refusing to build a store release without a release tag (got: '#{raw_tag}')")
+  end
+  info
+end
+
 platform :ios do
-  # Builds the prod (BlueWallet scheme -> .env.prd) app and uploads it to TestFlight.
+  # Builds the prod app (BlueWallet scheme, ENVFILE = .env.prd overlay with BREEZ_API_KEY) and uploads it to TestFlight.
   # Signing assets (distribution cert + App Store provisioning profile) come from the
   # match certs repo (DFXswiss/btc-wallet-certificates), installed read-only so CI
   # never mutates them. The ASC API key authorises match + the TestFlight upload.
   desc "Build and upload an internal build to TestFlight"
   lane :beta do
+    require_sentry_env!
+    require_breez_env!
+
     # Required fastlane CI signing prep (not a stopgap): makes a dedicated, unlocked
     # keychain the session default so match installs the cert there and sets its
     # key-partition-list — codesign then reads the key without the GUI prompt that
@@ -45,22 +142,100 @@ platform :ios do
       targets: ["BlueWallet"],
     )
 
-    build_app(
-      workspace: "BlueWallet.xcworkspace",
-      scheme: "BlueWallet", # prod scheme; its pre-action selects .env.prd (CI also writes /tmp/envfile)
-      configuration: "Release",
-      export_method: "app-store",
-      output_directory: "build",
-      output_name: "DFXBitcoin.ipa",
-      clean: false,
-      export_options: {
-        provisioningProfiles: { "swiss.dfx.bitcoin" => PROFILE_NAME },
-      },
-    )
+    with_breez_overlay do
+      build_app(
+        workspace: "BlueWallet.xcworkspace",
+        scheme: "BlueWallet", # prod scheme; explicit ENVFILE keeps the pre-action fallback inert
+        configuration: "Release",
+        export_method: "app-store",
+        output_directory: "build",
+        output_name: "DFXBitcoin.ipa",
+        clean: false,
+        export_options: {
+          provisioningProfiles: { "swiss.dfx.bitcoin" => PROFILE_NAME },
+        },
+      )
+    end
 
     upload_to_testflight(
       api_key: api_key,
       skip_waiting_for_build_processing: true,
+    )
+  end
+
+  # Tag-driven store release. Same proven signing recipe as :beta (match + manual
+  # signing pinned to the match profile), but versioned from the git tag and with
+  # the App Store listing staged alongside the TestFlight build.
+  desc "Tag-driven store release: TestFlight + stage the App Store listing"
+  lane :release do
+    require_sentry_env!
+    require_breez_env!
+
+    setup_ci
+    info = resolve_release_info(ENV["NEW_VERSION"] || "dev")
+    api_key = get_api_key
+
+    match(type: "appstore", readonly: true, api_key: api_key)
+
+    # CFBundleShortVersionString from the tag; build number = tag-deterministic
+    # version code (identical to Android's versionCode).
+    increment_version_number(version_number: info["marketing_version"], xcodeproj: "BlueWallet.xcodeproj")
+    increment_build_number(build_number: info["version_code"], xcodeproj: "BlueWallet.xcodeproj")
+
+    # Pin the target to the match-managed cert + profile (manual signing).
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: "BlueWallet.xcodeproj",
+      team_id: "Y4QBY6387T",
+      code_sign_identity: "Apple Distribution",
+      bundle_identifier: "swiss.dfx.bitcoin",
+      profile_name: PROFILE_NAME,
+      targets: ["BlueWallet"],
+    )
+
+    with_breez_overlay do
+      build_app(
+        workspace: "BlueWallet.xcworkspace",
+        scheme: "BlueWallet", # prod scheme; explicit ENVFILE keeps the pre-action fallback inert
+        configuration: "Release",
+        export_method: "app-store",
+        output_directory: "build",
+        output_name: "dfx-bitcoin-#{info['release_tag']}.ipa",
+        clean: false,
+        export_options: {
+          provisioningProfiles: { "swiss.dfx.bitcoin" => PROFILE_NAME },
+        },
+      )
+    end
+
+    upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true)
+
+    # Stage the App Store listing alongside the binary. Deliverfile keeps it safe
+    # (force, submit_for_review false, automatic_release false): staged, never
+    # auto-submitted. Best-effort until the first App Store version is bootstrapped.
+    deliver_best_effort(
+      api_key: api_key,
+      app_version: info["marketing_version"],
+      metadata_path: "./fastlane/metadata",
+      screenshots_path: "./fastlane/screenshots",
+      skip_binary_upload: true,
+      skip_app_version_update: false,
+      skip_metadata: false,
+      skip_screenshots: true, # no committed screenshots yet — leave the live App Store set untouched
+    )
+  end
+
+  desc "Upload the App Store listing (metadata + screenshots) without a binary"
+  lane :store_metadata do
+    setup_ci
+    deliver_best_effort(
+      api_key: get_api_key,
+      metadata_path: "./fastlane/metadata",
+      screenshots_path: "./fastlane/screenshots",
+      skip_binary_upload: true,
+      skip_app_version_update: false,
+      skip_metadata: false,
+      skip_screenshots: true, # no committed screenshots yet — leave the live App Store set untouched
     )
   end
 
@@ -78,5 +253,4 @@ platform :ios do
     setup_ci
     match(type: "appstore", readonly: false, api_key: api_key)
   end
-
 end
