@@ -92,7 +92,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
     assert.ok(address.startsWith('bc1q'), 'expected native P2WSH address');
     assert.strictEqual(address.length, 62);
 
-    const sig = w.signMessage('DFX login challenge', address);
+    const sig = w.signMessageBip322('DFX login challenge', address);
     assert.ok(sig.length > 0, 'signature must be non-empty');
 
     const witness = decodeWitnessStack(Buffer.from(sig, 'base64'));
@@ -113,23 +113,23 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
   it('is deterministic: signing the same message twice yields the same signature', () => {
     const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
     const address = w._getExternalAddressByIndex(0);
-    const sig1 = w.signMessage('stable challenge', address);
-    const sig2 = w.signMessage('stable challenge', address);
+    const sig1 = w.signMessageBip322('stable challenge', address);
+    const sig2 = w.signMessageBip322('stable challenge', address);
     assert.strictEqual(sig1, sig2, 'BIP-322 sign must be deterministic (RFC 6979 ECDSA)');
   });
 
   it('produces signatures bound to the message (different message → different sig)', () => {
     const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
     const address = w._getExternalAddressByIndex(0);
-    const sig1 = w.signMessage('msg-a', address);
-    const sig2 = w.signMessage('msg-b', address);
+    const sig1 = w.signMessageBip322('msg-a', address);
+    const sig2 = w.signMessageBip322('msg-b', address);
     assert.notStrictEqual(sig1, sig2);
   });
 
   it('signs an internal (change) address belonging to the wallet', () => {
     const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
     const internal = w._getInternalAddressByIndex(0);
-    const sig = w.signMessage('change addr challenge', internal);
+    const sig = w.signMessageBip322('change addr challenge', internal);
     const witness = decodeWitnessStack(Buffer.from(sig, 'base64'));
     const programFromScript = bitcoin.crypto.sha256(witness[witness.length - 1]);
     assert.deepStrictEqual(programFromScript, bech32ProgramOf(internal));
@@ -138,7 +138,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
   it('throws when the address does not belong to the wallet', () => {
     const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
     const foreignAddress = 'bc1qsy93ywfzzp4e8aczvzn4452jmlwvyp2fklnm2qevnyzlmyd672pqrl3cep';
-    assert.throws(() => w.signMessage('m', foreignAddress), /does not belong/);
+    assert.throws(() => w.signMessageBip322('m', foreignAddress), /does not belong/);
   });
 
   it('throws BIP322_INCOMPLETE_PSBT when fewer than M cosigners are local (2-of-3, only 1 mnemonic)', () => {
@@ -158,7 +158,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
 
     let caught;
     try {
-      partial.signMessage('challenge', address);
+      partial.signMessageBip322('challenge', address);
     } catch (e) {
       caught = e;
     }
@@ -182,7 +182,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
 
     let caught;
     try {
-      initiator.signMessage('m', address);
+      initiator.signMessageBip322('m', address);
     } catch (e) {
       caught = e;
     }
@@ -199,7 +199,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
     cosigner.cosignPsbt(psbt);
 
     const sigFromPsbt = extractSimpleSignatureFromPsbt(psbt);
-    const sigFromDirect = fullWallet.signMessage('m', address);
+    const sigFromDirect = fullWallet.signMessageBip322('m', address);
 
     const witnessFromPsbt = decodeWitnessStack(Buffer.from(sigFromPsbt, 'base64'));
     const witnessFromDirect = decodeWitnessStack(Buffer.from(sigFromDirect, 'base64'));
@@ -209,21 +209,21 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
     assert.deepStrictEqual(witnessFromPsbt[witnessFromPsbt.length - 1], witnessFromDirect[witnessFromDirect.length - 1]);
   });
 
-  describe('verifyBip322Signature / wallet.verifyMessage', () => {
+  describe('verifyBip322Signature / wallet.verifyMessageBip322', () => {
     it('verifies a signature produced by signMessageBip322 (round-trip)', () => {
       const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
       const address = w._getExternalAddressByIndex(0);
       const message = 'DFX login challenge';
-      const signature = w.signMessage(message, address);
+      const signature = w.signMessageBip322(message, address);
       assert.strictEqual(verifyBip322Signature(message, address, signature), true);
-      assert.strictEqual(w.verifyMessage(message, address, signature), true);
+      assert.strictEqual(w.verifyMessageBip322(message, address, signature), true);
     });
 
     it('verifies signatures across multiple message lengths', () => {
       const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
       const address = w._getExternalAddressByIndex(0);
       for (const message of ['', 'short', 'm'.repeat(200), 'unicode 漢字 ✓']) {
-        const sig = w.signMessage(message, address);
+        const sig = w.signMessageBip322(message, address);
         assert.strictEqual(verifyBip322Signature(message, address, sig), true, `failed for: ${message.slice(0, 20)}`);
       }
     });
@@ -231,7 +231,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
     it('rejects signature for a different message', () => {
       const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
       const address = w._getExternalAddressByIndex(0);
-      const sig = w.signMessage('original', address);
+      const sig = w.signMessageBip322('original', address);
       assert.strictEqual(verifyBip322Signature('tampered', address, sig), false);
     });
 
@@ -240,7 +240,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
       const w2 = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_C] });
       const address1 = w1._getExternalAddressByIndex(0);
       const address2 = w2._getExternalAddressByIndex(0);
-      const sig = w1.signMessage('m', address1);
+      const sig = w1.signMessageBip322('m', address1);
       assert.strictEqual(verifyBip322Signature('m', address2, sig), false);
     });
 
@@ -257,7 +257,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
 
       let caught;
       try {
-        initiator.signMessage('cross-device', address);
+        initiator.signMessageBip322('cross-device', address);
       } catch (e) {
         caught = e;
       }
@@ -345,7 +345,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
 
     let caught;
     try {
-      initiator.signMessage('cross-device login', address);
+      initiator.signMessageBip322('cross-device login', address);
     } catch (e) {
       caught = e;
     }
@@ -362,7 +362,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
     const { tx } = cosigner.cosignPsbt(psbt);
     assert.ok(tx, 'second cosigner must complete the PSBT');
 
-    const fullSig = fullWallet.signMessage('cross-device login', address);
+    const fullSig = fullWallet.signMessageBip322('cross-device login', address);
     const witnessFull = decodeWitnessStack(Buffer.from(fullSig, 'base64'));
     assert.strictEqual(witnessFull.length, 4);
   });
