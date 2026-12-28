@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 import { Icon } from 'react-native-elements';
 import { useNavigation, useRoute, useTheme } from '@react-navigation/native';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
@@ -14,6 +14,7 @@ import Biometric from '../../class/biometrics';
 import { majorTomToGroundControl } from '../../blue_modules/notifications';
 import { DynamicQRCode } from '../../components/DynamicQRCode';
 const bitcoin = require('bitcoinjs-lib');
+const { extractSimpleSignatureFromPsbt, consumeBip322PendingSession } = require('../../class/bip322');
 const BigNumber = require('bignumber.js');
 const currency = require('../../blue_modules/currency');
 const BlueElectrum = require('../../blue_modules/BlueElectrum');
@@ -24,10 +25,14 @@ const shortenAddress = addr => {
 
 const PsbtMultisig = () => {
   const { wallets, fetchAndSaveWalletTransactions } = useContext(BlueStorageContext);
-  const { navigate, setParams } = useNavigation();
+  const navigation = useNavigation();
+  const { navigate, setParams } = navigation;
   const { colors } = useTheme();
   const [flatListHeight, setFlatListHeight] = useState(0);
-  const { walletID, psbtBase64, receivedPSBTBase64, launchedBy } = useRoute().params;
+  // bip322SessionId is set only by the BIP-322 co-signing hand-off in contexts/wallet.context.tsx, which no
+  // reachable code triggers yet. Without it the screen is the plain multisig send flow, unchanged.
+  const { walletID, psbtBase64, receivedPSBTBase64, launchedBy, bip322SessionId } = useRoute().params;
+  const isBip322 = Boolean(bip322SessionId);
   /** @type MultisigHDWallet */
   const wallet = wallets.find(w => w.getID() === walletID);
   const [psbt, setPsbt] = useState(bitcoin.Psbt.fromBase64(psbtBase64));
@@ -36,6 +41,7 @@ const PsbtMultisig = () => {
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const isBroadcastingRef = useRef(false);
   const [isBiometricUseCapableAndEnabled, setIsBiometricUseCapableAndEnabled] = useState(false);
+  const bip322LeaveAllowedRef = useRef(false);
   const data = new Array(wallet.getM());
   const stylesHook = StyleSheet.create({
     root: {
@@ -137,6 +143,39 @@ const PsbtMultisig = () => {
     Biometric.isBiometricUseCapableAndEnabled().then(setIsBiometricUseCapableAndEnabled);
   }, []);
 
+  useEffect(() => {
+    if (!isBip322) return undefined;
+    navigation.setOptions({ title: loc.multisig.bip322_login_header });
+    const unsubscribe = navigation.addListener('beforeRemove', e => {
+      if (bip322LeaveAllowedRef.current) return;
+      e.preventDefault();
+      Alert.alert(
+        loc.multisig.bip322_cancel_title,
+        loc.multisig.bip322_cancel_message,
+        [
+          { text: loc.multisig.bip322_cancel_stay, style: 'cancel', onPress: () => {} },
+          {
+            text: loc.multisig.bip322_cancel_confirm,
+            style: 'destructive',
+            onPress: () => {
+              // The dispatched removal fires beforeRemove again; let it pass instead of asking a second time.
+              bip322LeaveAllowedRef.current = true;
+              navigation.dispatch(e.data.action);
+            },
+          },
+        ],
+        { cancelable: false },
+      );
+    });
+    return () => {
+      unsubscribe();
+      // Leaving the screen without a signature rejects the pending request; a resolved one is gone already.
+      const session = consumeBip322PendingSession(bip322SessionId);
+      if (session) session.reject(new Error('User cancelled BIP-322 signing'));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBip322]);
+
   const _combinePSBT = () => {
     try {
       const receivedPSBT = bitcoin.Psbt.fromBase64(receivedPSBTBase64);
@@ -196,6 +235,24 @@ const PsbtMultisig = () => {
     if (isBroadcastingRef.current) return;
     isBroadcastingRef.current = true;
     setIsBroadcasting(true);
+    if (isBip322) {
+      // BIP-322 mode: hand the simple signature to the pending request, never broadcast. The ref stays set
+      // after success, so a second tap cannot resolve twice while the screen closes.
+      try {
+        const signature = extractSimpleSignatureFromPsbt(psbt);
+        const session = consumeBip322PendingSession(bip322SessionId);
+        if (session) session.resolve(signature);
+        bip322LeaveAllowedRef.current = true;
+        setIsBroadcasting(false);
+        navigation.goBack();
+      } catch (error) {
+        isBroadcastingRef.current = false;
+        setIsBroadcasting(false);
+        alert(error);
+      }
+      return;
+    }
+
     try {
       try {
         psbt.finalizeAllInputs();
@@ -261,7 +318,21 @@ const PsbtMultisig = () => {
     return destinationAddressView;
   };
 
-  const header = (
+  const header = isBip322 ? (
+    <View style={stylesHook.root}>
+      <View style={styles.bip322IconWrapper}>
+        <View style={[styles.bip322IconCircle, { backgroundColor: colors.msSuccessBG }]}>
+          <Icon name="vpn-key" type="material" color={colors.msSuccessCheck} size={32} />
+        </View>
+      </View>
+      <View style={styles.containerText}>
+        <BlueText style={[styles.bip322Title, stylesHook.textBtc]}>{loc.multisig.bip322_login_title}</BlueText>
+      </View>
+      <View style={styles.containerText}>
+        <BlueText style={[styles.bip322Subtitle, stylesHook.textFiat]}>{loc.multisig.bip322_login_subtitle}</BlueText>
+      </View>
+    </View>
+  ) : (
     <View style={stylesHook.root}>
       <View style={styles.containerText}>
         <BlueText style={[styles.textBtc, stylesHook.textBtc]}>{totalBtc}</BlueText>
@@ -302,14 +373,16 @@ const PsbtMultisig = () => {
             </BlueCard>
           </View>
         </View>
-        <View style={styles.bottomWrapper}>
-          <View style={styles.bottomFeesWrapper}>
-            <BlueText style={[styles.feeFiatText, stylesHook.feeFiatText]}>
-              {loc.formatString(loc.multisig.fee, { number: currency.satoshiToLocalCurrency(getFee()) })} -{' '}
-            </BlueText>
-            <BlueText>{loc.formatString(loc.multisig.fee_btc, { number: currency.satoshiToBTC(getFee()) })}</BlueText>
+        {!isBip322 && (
+          <View style={styles.bottomWrapper}>
+            <View style={styles.bottomFeesWrapper}>
+              <BlueText style={[styles.feeFiatText, stylesHook.feeFiatText]}>
+                {loc.formatString(loc.multisig.fee, { number: currency.satoshiToLocalCurrency(getFee()) })} -{' '}
+              </BlueText>
+              <BlueText>{loc.formatString(loc.multisig.fee_btc, { number: currency.satoshiToBTC(getFee()) })}</BlueText>
+            </View>
           </View>
-        </View>
+        )}
       </View>
       {canSignThisPsbt && (
         <Text testID="PsbtMultisigHex" style={styles.hidden}>
@@ -339,7 +412,7 @@ const PsbtMultisig = () => {
           <BlueButton
             disabled={!isConfirmEnabled()}
             isLoading={isBroadcasting}
-            title={loc.send.confirm_sendNow}
+            title={isBip322 ? loc.multisig.confirm : loc.send.confirm_sendNow}
             onPress={onConfirm}
             testID="PsbtMultisigConfirmButton"
           />
@@ -382,6 +455,29 @@ const styles = StyleSheet.create({
   containerText: {
     flexDirection: 'row',
     justifyContent: 'center',
+  },
+  bip322IconWrapper: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  bip322IconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  bip322Title: {
+    fontWeight: 'bold',
+    fontSize: 24,
+    textAlign: 'center',
+  },
+  bip322Subtitle: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 22,
+    paddingHorizontal: 24,
   },
   destinationTextContainer: {
     flexDirection: 'row',

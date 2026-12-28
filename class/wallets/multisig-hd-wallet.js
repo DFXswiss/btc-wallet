@@ -12,6 +12,7 @@ const bitcoin = require('bitcoinjs-lib');
 const createHash = require('create-hash');
 const reverse = require('buffer-reverse');
 const mn = require('electrum-mnemonic');
+const { buildToSignPsbt, extractSimpleSignature, verifyBip322Signature, BIP322_INCOMPLETE_PSBT } = require('../bip322');
 
 const electrumSegwit = passphrase => ({
   prefix: mn.PREFIXES.segwit,
@@ -993,6 +994,142 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
   allowSignVerifyMessage() {
     return false;
+  }
+
+  // BIP-322 for native P2WSH multisig lives under its own names on purpose. signMessage/verifyMessage stay the
+  // inherited ones: a multisig wallet can be wallets[0], and the wallet context, the DFX session and the
+  // Lightning/Boltcard screens call wallet.signMessage on it. Nothing calls the two methods below yet; using
+  // them (and allowing sign/verify above) is a deliberate later change.
+
+  /**
+   * Produces a BIP-322 simple signature (base64 witness stack) for this multisig wallet,
+   * matching the OP_M ... OP_N OP_CHECKMULTISIG witness script of a native P2WSH address.
+   *
+   * If the locally available cosigners can produce all M signatures, returns the final
+   * BIP-322 simple signature ready to submit to the verifier.
+   *
+   * If only a subset is available, throws an Error with `code = BIP322_INCOMPLETE_PSBT`
+   * and `psbtBase64` containing the partially signed PSBT, so callers can route it
+   * through the existing PsbtMultisig co-signing flow.
+   *
+   * @param {string} message
+   * @param {string} address - native P2WSH (bc1q…, 62 chars) belonging to this wallet
+   * @returns {string} base64 BIP-322 simple signature
+   */
+  signMessageBip322(message, address) {
+    if (!this.isNativeSegwit()) {
+      throw new Error('BIP-322 signing requires a native P2WSH multisig wallet');
+    }
+
+    const bip32Derivation = [];
+    const pubkeys = [];
+    let derivedPath;
+    for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
+      const cosignerPath = this._getDerivationPathByAddressWithCustomPath(
+        address,
+        this._cosignersCustomPaths[cosignerIndex] || this._derivationPath,
+      );
+      if (!cosignerPath) throw new Error('Address does not belong to this multisig wallet');
+      derivedPath = cosignerPath;
+
+      const masterFingerprint = Buffer.from(this._cosignersFingerprints[cosignerIndex], 'hex');
+      const xpub = this._getXpubFromCosigner(cosigner);
+      const hdNode = bip32.fromBase58(xpub);
+      const splt = cosignerPath.split('/');
+      const internal = +splt[splt.length - 2];
+      const idx = +splt[splt.length - 1];
+      const pubkey = hdNode.derive(internal).derive(idx).publicKey;
+      pubkeys.push(pubkey);
+
+      bip32Derivation.push({ masterFingerprint, path: cosignerPath, pubkey });
+    }
+
+    const p2wsh = bitcoin.payments.p2wsh({
+      redeem: bitcoin.payments.p2ms({ m: this._m, pubkeys: MultisigHDWallet.sortBuffers(pubkeys) }),
+    });
+    if (p2wsh.address !== address) throw new Error('Derived multisig address mismatch');
+
+    const psbt = buildToSignPsbt({
+      message,
+      addressScriptPubKey: p2wsh.output,
+      witnessScript: p2wsh.redeem.output,
+      bip32Derivation,
+    });
+
+    const tx = this._signBip322ToSignPsbt(psbt);
+    if (!tx) {
+      const err = new Error(`BIP-322 signing requires ${this._m} cosigners; PSBT exported for the missing signers`);
+      err.code = BIP322_INCOMPLETE_PSBT;
+      err.psbtBase64 = psbt.toBase64();
+      err.derivedPath = derivedPath;
+      throw err;
+    }
+    return extractSimpleSignature(tx);
+  }
+
+  /**
+   * Signs the single input of a BIP-322 to_sign PSBT with local keys, one key per pubkey, until it holds M
+   * signatures, and finalizes it then. Only signMessageBip322() calls it. cosignPsbt() stays as it is for
+   * transactions: it signs with every local key, and OP_CHECKMULTISIG cannot be finalized with more than M
+   * signatures, so a wallet with more than M local keys would fail there.
+   *
+   * @param psbt {Psbt} to_sign PSBT of buildToSignPsbt(), signed in place
+   * @returns {Transaction|false} the finalized to_sign transaction, or false while fewer than M keys are local
+   */
+  _signBip322ToSignPsbt(psbt) {
+    const m = this.getM();
+    const signatureCount = () => (psbt.data.inputs[0].partialSig || []).length;
+
+    const localRoots = [];
+    for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
+      if (MultisigHDWallet.isXpubString(cosigner)) continue;
+      let hdRoot;
+      if (MultisigHDWallet.isXprvString(cosigner)) {
+        hdRoot = bip32.fromBase58(MultisigHDWallet.convertMultisigXprvToRegularXprv(cosigner));
+      } else {
+        const passphrase = this._cosignersPassphrases[cosignerIndex];
+        const seed = cosigner.startsWith(ELECTRUM_SEED_PREFIX)
+          ? MultisigHDWallet.convertElectrumMnemonicToSeed(cosigner, passphrase)
+          : bip39.mnemonicToSeedSync(cosigner, passphrase);
+        hdRoot = bip32.fromSeed(seed);
+      }
+      localRoots.push({ cosignerIndex, hdRoot });
+    }
+
+    for (const derivation of psbt.data.inputs[0].bip32Derivation || []) {
+      if (signatureCount() >= m) break;
+      const splt = derivation.path.split('/');
+      const internal = +splt[splt.length - 2];
+      const index = +splt[splt.length - 1];
+      for (const { cosignerIndex, hdRoot } of localRoots) {
+        // same key lookup as the fallback of cosignPsbt(): a root from xprv already sits at the cosigner's path
+        const path =
+          hdRoot.depth === 0
+            ? this.getCustomDerivationPathForCosigner(cosignerIndex + 1) + `/${internal ? 1 : 0}/${index}`
+            : `${internal ? 1 : 0}/${index}`;
+        const child = hdRoot.derivePath(path);
+        if (!Buffer.from(child.publicKey).equals(Buffer.from(derivation.pubkey))) continue;
+        psbt.signInput(0, ECPair.fromPrivateKey(child.privateKey));
+        break;
+      }
+    }
+
+    if (signatureCount() < m) return false;
+    // the finalizer orders the signatures by the pubkeys of the witness script, as OP_CHECKMULTISIG requires
+    return psbt.finalizeAllInputs().extractTransaction();
+  }
+
+  /**
+   * Verifies a BIP-322 simple signature against a native P2WSH multisig address.
+   * The signature is the base64 witness stack as produced by signMessageBip322().
+   *
+   * @param {string} message
+   * @param {string} address
+   * @param {string} signature - base64 BIP-322 simple signature
+   * @returns {boolean}
+   */
+  verifyMessageBip322(message, address, signature) {
+    return verifyBip322Signature(message, address, signature);
   }
 
   async fetchUtxo() {
