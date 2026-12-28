@@ -6,7 +6,8 @@
  *
  * The handbook is published without authentication, so every pixel in it is
  * public. This gate is the last check in the PR path — `handbook-deploy.yaml`
- * builds and publishes from `develop` without running it. `develop` requires a
+ * builds the image from `develop` without running this gate, and nothing
+ * publishes it while the handbook has no host. `develop` requires a
  * pull request with one approving review, so nothing reaches it unseen; this
  * job is not a required status check, though, so a red gate does not by itself
  * block the merge. The coverage rests on the review, not on an enforced check.
