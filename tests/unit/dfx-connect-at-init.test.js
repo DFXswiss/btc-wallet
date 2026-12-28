@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { dfxConnectAtInit, dfxAvailabilityFromSettled, dfxForbiddenWalletIds } from '../../api/dfx/dfx-connect-at-init';
 import { SparkWallet } from '../../class/wallets/spark-wallet';
+import { MultisigHDWallet } from '../../class';
 
 describe('dfxConnectAtInit', () => {
   it('keeps HD and LDS in the start-up connect list', () => {
@@ -13,6 +14,7 @@ describe('dfxConnectAtInit', () => {
   it('skips Spark and multisig so a disconnected Spark SDK cannot hide Buy/Sell', () => {
     assert.strictEqual(dfxConnectAtInit(SparkWallet.type), false);
     assert.strictEqual(dfxConnectAtInit('HDmultisig'), false);
+    assert.strictEqual(dfxConnectAtInit(MultisigHDWallet.type), false);
 
     const walletSrc = fs.readFileSync(path.resolve(__dirname, '../../class/wallets/multisig-hd-wallet.js'), 'utf8');
     const typeMatch = walletSrc.match(/^\s*static type = '([^']+)';/m);

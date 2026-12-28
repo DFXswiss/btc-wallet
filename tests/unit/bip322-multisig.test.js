@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { MultisigHDWallet } from '../../class/';
+import { LegacyWallet } from '../../class/wallets/legacy-wallet';
 const bitcoin = require('bitcoinjs-lib');
 const { bech32 } = require('bech32');
 const {
@@ -53,6 +54,36 @@ function bech32ProgramOf(address) {
   const decoded = bech32.decode(address);
   return Buffer.from(bech32.fromWords(decoded.words.slice(1)));
 }
+
+// The BIP-322 methods are not wired to anything yet: what users reach on a multisig wallet stays as before.
+describe('MultisigHDWallet message signing reachable today', () => {
+  it('does not allow sign/verify message for any script type', () => {
+    const native = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
+    assert.strictEqual(native.isNativeSegwit(), true);
+    assert.strictEqual(native.allowSignVerifyMessage(), false);
+
+    const wrapped = new MultisigHDWallet();
+    wrapped.setWrappedSegwit();
+    assert.strictEqual(wrapped.allowSignVerifyMessage(), false);
+
+    const legacy = new MultisigHDWallet();
+    legacy.setLegacy();
+    assert.strictEqual(legacy.allowSignVerifyMessage(), false);
+  });
+
+  it('keeps the inherited signMessage and verifyMessage', () => {
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(MultisigHDWallet.prototype, 'signMessage'), false);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(MultisigHDWallet.prototype, 'verifyMessage'), false);
+    assert.strictEqual(MultisigHDWallet.prototype.signMessage, LegacyWallet.prototype.signMessage);
+    assert.strictEqual(MultisigHDWallet.prototype.verifyMessage, LegacyWallet.prototype.verifyMessage);
+  });
+
+  it('inherited signMessage still refuses an own native P2WSH address, as on develop', () => {
+    const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
+    const address = w._getExternalAddressByIndex(0);
+    assert.throws(() => w.signMessage('DFX login challenge', address), /Invalid address/);
+  });
+});
 
 describe('BIP-322 simple signature for native P2WSH multisig', () => {
   it('produces a structurally valid signature when all M cosigners are local (2-of-2)', () => {
@@ -138,7 +169,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
     assert.strictEqual(psbt.inputCount, 1);
   });
 
-  it('extracts the simple signature from a fully co-signed PSBT (matches direct signMessage output)', () => {
+  it('extracts the simple signature from a fully co-signed PSBT (matches direct signMessageBip322 output)', () => {
     const fullWallet = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
     const address = fullWallet._getExternalAddressByIndex(0);
 
@@ -179,7 +210,7 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
   });
 
   describe('verifyBip322Signature / wallet.verifyMessage', () => {
-    it('verifies a signature produced by signMessage (round-trip)', () => {
+    it('verifies a signature produced by signMessageBip322 (round-trip)', () => {
       const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
       const address = w._getExternalAddressByIndex(0);
       const message = 'DFX login challenge';
@@ -241,6 +272,24 @@ describe('BIP-322 simple signature for native P2WSH multisig', () => {
       cosigner.cosignPsbt(psbt);
       const sigFromPsbt = extractSimpleSignatureFromPsbt(psbt);
       assert.strictEqual(verifyBip322Signature('cross-device', address, sigFromPsbt), true);
+    });
+
+    it('rejects a high-S variant of a valid signature (LOW_S)', () => {
+      const w = buildLocalMultisig({ m: 2, mnemonics: [MNEMONIC_A, MNEMONIC_B] });
+      const address = w._getExternalAddressByIndex(0);
+      const sig = w.signMessageBip322('low-s', address);
+      assert.strictEqual(verifyBip322Signature('low-s', address, sig), true);
+
+      const witness = decodeWitnessStack(Buffer.from(sig, 'base64'));
+      const decoded = bitcoin.script.signature.decode(witness[1]);
+      const n = BigInt('0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141');
+      const highS = n - BigInt('0x' + decoded.signature.subarray(32).toString('hex'));
+      const flipped = Buffer.concat([decoded.signature.subarray(0, 32), Buffer.from(highS.toString(16).padStart(64, '0'), 'hex')]);
+      witness[1] = bitcoin.script.signature.encode(flipped, decoded.hashType);
+
+      const parts = [Buffer.from([witness.length])];
+      for (const item of witness) parts.push(Buffer.from([item.length]), item);
+      assert.strictEqual(verifyBip322Signature('low-s', address, Buffer.concat(parts).toString('base64')), false);
     });
 
     it('rejects malformed input gracefully', () => {
