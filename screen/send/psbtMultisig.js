@@ -41,7 +41,7 @@ const PsbtMultisig = () => {
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const isBroadcastingRef = useRef(false);
   const [isBiometricUseCapableAndEnabled, setIsBiometricUseCapableAndEnabled] = useState(false);
-  const bip322ResolvedRef = useRef(false);
+  const bip322LeaveAllowedRef = useRef(false);
   const data = new Array(wallet.getM());
   const stylesHook = StyleSheet.create({
     root: {
@@ -147,7 +147,7 @@ const PsbtMultisig = () => {
     if (!isBip322) return undefined;
     navigation.setOptions({ title: loc.multisig.bip322_login_header });
     const unsubscribe = navigation.addListener('beforeRemove', e => {
-      if (bip322ResolvedRef.current) return;
+      if (bip322LeaveAllowedRef.current) return;
       e.preventDefault();
       Alert.alert(
         loc.multisig.bip322_cancel_title,
@@ -157,7 +157,11 @@ const PsbtMultisig = () => {
           {
             text: loc.multisig.bip322_cancel_confirm,
             style: 'destructive',
-            onPress: () => navigation.dispatch(e.data.action),
+            onPress: () => {
+              // The dispatched removal fires beforeRemove again; let it pass instead of asking a second time.
+              bip322LeaveAllowedRef.current = true;
+              navigation.dispatch(e.data.action);
+            },
           },
         ],
         { cancelable: false },
@@ -238,7 +242,7 @@ const PsbtMultisig = () => {
         const signature = extractSimpleSignatureFromPsbt(psbt);
         const session = consumeBip322PendingSession(bip322SessionId);
         if (session) session.resolve(signature);
-        bip322ResolvedRef.current = true;
+        bip322LeaveAllowedRef.current = true;
         setIsBroadcasting(false);
         navigation.goBack();
       } catch (error) {

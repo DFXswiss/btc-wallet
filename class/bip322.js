@@ -20,6 +20,7 @@ const OP_RETURN = 0x6a;
 const OP_CHECKMULTISIG = 0xae;
 const OP_PUSH_33 = 0x21;
 const SIGHASH_ALL = 0x01;
+const SECP256K1_HALF_ORDER = Buffer.from('7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0', 'hex');
 
 const BIP322_INCOMPLETE_PSBT = 'BIP322_INCOMPLETE_PSBT';
 
@@ -149,6 +150,8 @@ function verifyBip322Signature(message, address, signatureBase64) {
       return false;
     }
     if (decoded.hashType !== SIGHASH_ALL) return false;
+    // BIP-322 validates to_sign with the standardness flags, so LOW_S applies.
+    if (decoded.signature.subarray(32).compare(SECP256K1_HALF_ORDER) > 0) return false;
 
     let matched = false;
     while (pkIdx < parsed.pubkeys.length) {

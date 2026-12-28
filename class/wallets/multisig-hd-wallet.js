@@ -993,8 +993,13 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   allowSignVerifyMessage() {
-    return this.isNativeSegwit();
+    return false;
   }
+
+  // BIP-322 for native P2WSH multisig lives under its own names on purpose. signMessage/verifyMessage stay the
+  // inherited ones: a multisig wallet can be wallets[0], and the wallet context, the DFX session and the
+  // Lightning/Boltcard screens call wallet.signMessage on it. Nothing calls the two methods below yet; using
+  // them (and allowing sign/verify above) is a deliberate later change.
 
   /**
    * Produces a BIP-322 simple signature (base64 witness stack) for this multisig wallet,
@@ -1011,9 +1016,9 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
    * @param {string} address - native P2WSH (bc1q…, 62 chars) belonging to this wallet
    * @returns {string} base64 BIP-322 simple signature
    */
-  signMessage(message, address) {
+  signMessageBip322(message, address) {
     if (!this.isNativeSegwit()) {
-      throw new Error('BIP-322 signMessage requires a native P2WSH multisig wallet');
+      throw new Error('BIP-322 signing requires a native P2WSH multisig wallet');
     }
 
     const bip32Derivation = [];
@@ -1064,14 +1069,14 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
   /**
    * Verifies a BIP-322 simple signature against a native P2WSH multisig address.
-   * The signature is the base64 witness stack as produced by signMessage().
+   * The signature is the base64 witness stack as produced by signMessageBip322().
    *
    * @param {string} message
    * @param {string} address
    * @param {string} signature - base64 BIP-322 simple signature
    * @returns {boolean}
    */
-  verifyMessage(message, address, signature) {
+  verifyMessageBip322(message, address, signature) {
     return verifyBip322Signature(message, address, signature);
   }
 
