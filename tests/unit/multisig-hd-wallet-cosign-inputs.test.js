@@ -312,11 +312,25 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
     assertRefused(wallet, otherValue);
   });
 
-  it('keeps the addresses of a vault with a path for one cosigner after export and import', () => {
-    const wallet = makeVault('p2wsh', [MNEMONIC_A, MNEMONIC_B], [{ path: "m/47'/0'/0'/1'" }, {}, {}]);
-    const imported = new MultisigHDWallet();
-    imported.setSecret(wallet.getSecret());
-    assert.strictEqual(imported._getExternalAddressByIndex(0), wallet._getExternalAddressByIndex(0));
+  it('keeps the addresses of a setup file with a path for a seed, and co-signs for them', () => {
+    const path = FORMATS.p2wsh;
+    const xpubLine = mnemonic => `${MultisigHDWallet.mnemonicToFingerprint(mnemonic)}: ${MultisigHDWallet.seedToXpub(mnemonic, path)}\n`;
+    const wallet = new MultisigHDWallet();
+    wallet.setSecret(
+      `Policy: 2 of 3\nDerivation: ${path}\nFormat: P2WSH\n\n# derivation: m/47'/0'/0'/1'\nseed: ${MNEMONIC_A}\n` +
+        xpubLine(MNEMONIC_B) +
+        xpubLine(MNEMONIC_C),
+    );
+
+    // the addresses have the seed at the default path
+    const inputs = [vaultInput('p2wsh', 0, 0), vaultInput('p2wsh', 1, 0, { salt: 2 })];
+    const [receive, change] = inputs.map(input => bitcoin.address.fromOutputScript(input.witnessUtxo.script));
+    assert.strictEqual(wallet._getExternalAddressByIndex(0), receive);
+    assert.strictEqual(wallet._getInternalAddressByIndex(0), change);
+
+    const psbt = makePsbt(inputs);
+    wallet.cosignPsbt(psbt);
+    assert.deepStrictEqual(signatureCounts(psbt), [1, 1]);
   });
 
   it('p2sh: needs the previous transaction, witnessUtxo alone is not enough', () => {

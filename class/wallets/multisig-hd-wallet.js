@@ -208,7 +208,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
       if (!bip39.validateMnemonic(key)) throw new Error('Not a valid mnemonic phrase');
       const seed = bip39.mnemonicToSeedSync(key, passphrase);
       const root = bip32.fromSeed(seed);
-      const child = root.derivePath(path || this._derivationPath).neutered();
+      const child = root.derivePath(this._derivationPath).neutered();
       fingerprint = fingerprint || AbstractHDElectrumWallet.seedToFingerprint(seed);
       xpub = child.toBase58();
     }
@@ -589,13 +589,11 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
         default:
           if (key && value && MultisigHDWallet.isXpubString(value.trim())) {
             this.addCosigner(value.trim(), key, customPathForCurrentCosigner);
-            if (this._derivationPath) customPathForCurrentCosigner = false; // the next cosigner has its own or the global one
           } else if (key.replace('#', '').trim() === 'derivation') {
             customPathForCurrentCosigner = value.trim();
           } else if (key === 'seed') {
             const [seed, passphrase] = value.split(' - ');
             this.addCosigner(seed.trim(), false, customPathForCurrentCosigner, passphrase);
-            if (this._derivationPath) customPathForCurrentCosigner = false;
           }
           break;
       }
@@ -1289,7 +1287,13 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
    * @returns {boolean} TRUE if every input of the PSBT spends an output of this vault
    */
   ownsAllPsbtInputs(psbt) {
-    return psbt.inputCount > 0 && psbt.data.inputs.every((_, inputIndex) => this._ownsPsbtInput(psbt, inputIndex));
+    const vaults = [this];
+    if (this._cosigners.some((cosigner, c) => this._cosignersCustomPaths[c] && bip39.validateMnemonic(cosigner))) {
+      // addCosigner() stores the xpub of a seed at the default path even if the seed has its own path, which is the one
+      // the co-signers use. Without the stored xpubs every key is derived at its own path.
+      vaults.push(Object.assign(new MultisigHDWallet(), this, { _cosignersXpubs: [], _nodes: [] }));
+    }
+    return psbt.inputCount > 0 && psbt.data.inputs.every((_, i) => vaults.some(vault => vault._ownsPsbtInput(psbt, i)));
   }
 
   /**
