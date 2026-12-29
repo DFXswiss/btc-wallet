@@ -1,10 +1,10 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Icon } from 'react-native-elements';
 import { useNavigation, useRoute, useTheme } from '@react-navigation/native';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 
-import { BlueButton, BlueCard, BlueSpacing10, BlueSpacing40, BlueText, SafeBlueArea } from '../../BlueComponents';
+import { BlueButton, BlueSpacing10, BlueSpacing40, BlueText, SafeBlueArea } from '../../BlueComponents';
 import navigationStyle from '../../components/navigationStyle';
 import loc, { formatBalanceWithoutSuffix } from '../../loc';
 import { BitcoinUnit } from '../../models/bitcoinUnits';
@@ -13,15 +13,18 @@ import alert from '../../components/Alert';
 import Biometric from '../../class/biometrics';
 import { majorTomToGroundControl } from '../../blue_modules/notifications';
 import { DynamicQRCode } from '../../components/DynamicQRCode';
+import { formatTransactionOutput } from '../../helpers/formatTransactionOutput';
+import { summarizeMultisigPsbt } from '../../helpers/summarizeMultisigPsbt';
 const bitcoin = require('bitcoinjs-lib');
 const { extractSimpleSignatureFromPsbt, consumeBip322PendingSession } = require('../../class/bip322');
-const BigNumber = require('bignumber.js');
 const currency = require('../../blue_modules/currency');
 const BlueElectrum = require('../../blue_modules/BlueElectrum');
 
-const shortenAddress = addr => {
-  return addr.substr(0, Math.floor(addr.length / 2) - 1) + '\n' + addr.substr(Math.floor(addr.length / 2) - 1, addr.length);
-};
+// Hex characters of a script shown before "Show full script"; a public key and 80 bytes of data still fit.
+const SCRIPT_PREVIEW_LENGTH = 200;
+
+const formatAmount = satoshi =>
+  satoshi === undefined ? loc.multisig.unknown_amount : `${currency.satoshiToBTC(satoshi)} ${loc.units[BitcoinUnit.BTC]}`;
 
 const PsbtMultisig = () => {
   const { wallets, fetchAndSaveWalletTransactions } = useContext(BlueStorageContext);
@@ -29,6 +32,8 @@ const PsbtMultisig = () => {
   const { navigate, setParams } = navigation;
   const { colors } = useTheme();
   const [flatListHeight, setFlatListHeight] = useState(0);
+  const [areInputsExpanded, setAreInputsExpanded] = useState(false);
+  const [expandedScripts, setExpandedScripts] = useState([]);
   // bip322SessionId is set only by the BIP-322 co-signing hand-off in contexts/wallet.context.tsx, which no
   // reachable code triggers yet. Without it the screen is the plain multisig send flow, unchanged.
   const { walletID, psbtBase64, receivedPSBTBase64, launchedBy, bip322SessionId } = useRoute().params;
@@ -46,9 +51,6 @@ const PsbtMultisig = () => {
   const stylesHook = StyleSheet.create({
     root: {
       backgroundColor: colors.elevated,
-    },
-    whitespace: {
-      color: colors.elevated,
     },
     textBtc: {
       color: colors.buttonAlternativeTextColor,
@@ -74,25 +76,13 @@ const PsbtMultisig = () => {
     vaultKeyTextSigned: {
       color: colors.msSuccessBG,
     },
+    vaultOutputLabel: {
+      color: colors.receiveText,
+    },
   });
 
-  let destination = [];
-  let totalSat = 0;
-  const targets = [];
-  for (const output of psbt.txOutputs) {
-    if (output.address && !wallet.weOwnAddress(output.address)) {
-      totalSat += output.value;
-      destination.push(output.address);
-      targets.push({ address: output.address, value: output.value });
-    }
-  }
-  destination = shortenAddress(destination.join(', '));
-  const totalBtc = new BigNumber(totalSat).dividedBy(100000000).toNumber();
-  const totalFiat = currency.satoshiToLocalCurrency(totalSat);
-
-  const getFee = () => {
-    return wallet.calculateFeeFromPsbt(psbt);
-  };
+  // A BIP-322 PSBT moves no coins, so it has no amounts to show.
+  const summary = isBip322 ? undefined : summarizeMultisigPsbt(psbt, wallet);
 
   const _renderItem = el => {
     if (el.index >= howManySignaturesWeHave) return _renderItemUnsigned(el);
@@ -214,7 +204,7 @@ const PsbtMultisig = () => {
     return result;
   };
 
-  const send = async (tx, feeSatoshi) => {
+  const send = async tx => {
     const didBroadcast = await broadcast(tx);
     if (!didBroadcast) {
       return;
@@ -222,9 +212,9 @@ const PsbtMultisig = () => {
     const txid = bitcoin.Transaction.fromHex(tx).getId();
     majorTomToGroundControl([], [], [txid]);
     ReactNativeHapticFeedback.trigger('notificationSuccess', { ignoreAndroidSystemSettings: false });
-    const amount = formatBalanceWithoutSuffix(totalSat, BitcoinUnit.BTC, false);
+    const amount = formatBalanceWithoutSuffix(summary.sent, BitcoinUnit.BTC, false);
     navigate('Success', {
-      fee: feeSatoshi,
+      fee: summary.fee, // the success screen shows no fee when it is undefined
       amount,
     });
     await new Promise(resolve => setTimeout(resolve, 3000)); // sleep to make sure network propagates
@@ -266,7 +256,7 @@ const PsbtMultisig = () => {
       }
 
       const tx = psbt.extractTransaction().toHex();
-      await send(tx, getFee());
+      await send(tx);
     } catch (error) {
       alert(error);
     } finally {
@@ -280,43 +270,96 @@ const PsbtMultisig = () => {
     return howManySignaturesWeHave >= wallet.getM();
   };
 
-  const destinationAddress = () => {
-    // eslint-disable-next-line prefer-const
-    let destinationAddressView = [];
-    const whitespace = '_';
-    const destinations = Object.entries(destination.split(','));
-    for (const [index, address] of destinations) {
-      if (index > 1) {
-        destinationAddressView.push(
-          <View style={styles.destinationTextContainer} key={`end-${index}`}>
-            <Text numberOfLines={0} style={[styles.textDestinationFirstFour, stylesHook.textFiat]}>
-              and {destinations.length - 2} more...
+  const renderSummaryRow = (label, satoshi, testID) => (
+    <View style={styles.summaryRow}>
+      <Text style={[styles.summaryText, stylesHook.textFiat]}>{label}</Text>
+      <Text testID={testID} style={[styles.summaryText, stylesHook.textBtc]}>
+        {formatAmount(satoshi)}
+      </Text>
+    </View>
+  );
+
+  const renderSummary = () => (
+    <View style={styles.summary}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityState={{ expanded: areInputsExpanded }}
+        onPress={() => setAreInputsExpanded(!areInputsExpanded)}
+        testID="PsbtMultisigInputs"
+      >
+        <View style={styles.summaryRow}>
+          <View style={styles.summaryLabel}>
+            <Text style={[styles.summaryText, stylesHook.textFiat]}>
+              {loc.formatString(loc.multisig.inputs, { number: summary.inputs.length })}
             </Text>
-          </View>,
-        );
-        break;
-      } else {
-        const currentAddress = address;
-        const firstFour = currentAddress.substring(0, 5);
-        const lastFour = currentAddress.substring(currentAddress.length - 5, currentAddress.length);
-        const middle = currentAddress.split(firstFour)[1].split(lastFour)[0];
-        destinationAddressView.push(
-          <View style={styles.destinationTextContainer} key={`${currentAddress}-${index}`}>
-            <Text style={styles.textAlignCenter}>
-              <Text numberOfLines={2} style={[styles.textDestinationFirstFour, stylesHook.textBtc]}>
-                {firstFour}
-                <Text style={stylesHook.whitespace}>{whitespace}</Text>
-                <Text style={[styles.textDestination, stylesHook.textFiat]}>{middle}</Text>
-                <Text style={stylesHook.whitespace}>{whitespace}</Text>
-                <Text style={[styles.textDestinationFirstFour, stylesHook.textBtc]}>{lastFour}</Text>
-              </Text>
+            <Icon name={areInputsExpanded ? 'expand-less' : 'expand-more'} type="material" size={20} color={colors.alternativeTextColor} />
+          </View>
+          <Text testID="PsbtMultisigInputTotal" style={[styles.summaryText, stylesHook.textBtc]}>
+            {formatAmount(summary.inputTotal)}
+          </Text>
+        </View>
+      </TouchableOpacity>
+      {areInputsExpanded &&
+        summary.inputs.map(({ outpoint, value }, index) => (
+          <View style={styles.input} key={index} testID="PsbtMultisigInput">
+            <Text style={[styles.inputText, stylesHook.textFiat]} selectable>
+              {outpoint}
             </Text>
-          </View>,
-        );
-      }
-    }
-    return destinationAddressView;
+            <Text style={[styles.inputText, stylesHook.textBtc]}>{formatAmount(value)}</Text>
+          </View>
+        ))}
+      {renderSummaryRow(loc.multisig.sent, summary.sent, 'PsbtMultisigSent')}
+      {renderSummaryRow(loc.multisig.back_to_vault, summary.backToVault, 'PsbtMultisigBackToVault')}
+      {renderSummaryRow(loc.send.create_fee, summary.fee, 'PsbtMultisigFee')}
+    </View>
+  );
+
+  const renderScript = (hex, index) => {
+    if (hex.length <= SCRIPT_PREVIEW_LENGTH || expandedScripts.includes(index)) return hex;
+    return `${hex.slice(0, SCRIPT_PREVIEW_LENGTH / 2)} … ${hex.slice(-SCRIPT_PREVIEW_LENGTH / 2)}`;
   };
+
+  const renderOutput = (output, index) => {
+    const { label, text } = formatTransactionOutput(output);
+    const isScriptShortened = !output.address && renderScript(text, index) !== text;
+    return (
+      <View style={styles.output} key={index} testID={output.isVault ? 'PsbtMultisigVaultOutput' : 'PsbtMultisigOutput'}>
+        {output.isVault && <Text style={[styles.outputLabel, stylesHook.vaultOutputLabel]}>{loc.multisig.back_to_vault}</Text>}
+        {label && <Text style={[styles.outputLabel, stylesHook.textBtc]}>{label}</Text>}
+        {output.address ? (
+          <Text style={[styles.outputText, stylesHook.textFiat]} selectable>
+            <Text style={stylesHook.textBtc}>{text.slice(0, 5)}</Text>
+            {text.slice(5, -5)}
+            <Text style={stylesHook.textBtc}>{text.slice(-5)}</Text>
+          </Text>
+        ) : (
+          <Text style={[styles.outputText, stylesHook.textFiat]} selectable>
+            {renderScript(text, index)}
+          </Text>
+        )}
+        {isScriptShortened && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => setExpandedScripts([...expandedScripts, index])}
+            testID="PsbtMultisigShowFullScript"
+          >
+            <Text style={[styles.outputText, styles.showFullScript, stylesHook.textBtc]}>
+              {loc.formatString(loc.multisig.show_full_script, { number: text.length / 2 })}
+            </Text>
+          </TouchableOpacity>
+        )}
+        <Text style={[styles.outputText, stylesHook.textBtc]}>{formatAmount(output.value)}</Text>
+      </View>
+    );
+  };
+
+  // Outputs to others first, then the ones that go back to the vault.
+  const renderOutputs = () => (
+    <>
+      {summary.outputs.map((output, index) => !output.isVault && renderOutput(output, index))}
+      {summary.outputs.map((output, index) => output.isVault && renderOutput(output, index))}
+    </>
+  );
 
   const header = isBip322 ? (
     <View style={stylesHook.root}>
@@ -335,15 +378,16 @@ const PsbtMultisig = () => {
   ) : (
     <View style={stylesHook.root}>
       <View style={styles.containerText}>
-        <BlueText style={[styles.textBtc, stylesHook.textBtc]}>{totalBtc}</BlueText>
+        <BlueText style={[styles.textBtc, stylesHook.textBtc]}>{currency.satoshiToBTC(summary.sent)}</BlueText>
         <View style={styles.textBtcUnit}>
           <BlueText style={[styles.textBtcUnitValue, stylesHook.textBtcUnitValue]}> {BitcoinUnit.BTC}</BlueText>
         </View>
       </View>
       <View style={styles.containerText}>
-        <BlueText style={[styles.textFiat, stylesHook.textFiat]}>{totalFiat}</BlueText>
+        <BlueText style={[styles.textFiat, stylesHook.textFiat]}>{currency.satoshiToLocalCurrency(summary.sent)}</BlueText>
       </View>
-      <View>{destinationAddress()}</View>
+      {renderSummary()}
+      {renderOutputs()}
     </View>
   );
 
@@ -362,24 +406,31 @@ const PsbtMultisig = () => {
             <View style={[styles.msleft, { height: flatListHeight - 120 }]} />
           </View>
           <View style={styles.msright}>
-            <BlueCard>
+            <View style={styles.listContainer}>
               <FlatList
+                style={styles.list}
                 data={data}
                 onLayout={onLayout}
                 renderItem={_renderItem}
                 keyExtractor={(_item, index) => `${index}`}
                 ListHeaderComponent={header}
               />
-            </BlueCard>
+            </View>
           </View>
         </View>
         {!isBip322 && (
           <View style={styles.bottomWrapper}>
             <View style={styles.bottomFeesWrapper}>
-              <BlueText style={[styles.feeFiatText, stylesHook.feeFiatText]}>
-                {loc.formatString(loc.multisig.fee, { number: currency.satoshiToLocalCurrency(getFee()) })} -{' '}
-              </BlueText>
-              <BlueText>{loc.formatString(loc.multisig.fee_btc, { number: currency.satoshiToBTC(getFee()) })}</BlueText>
+              {summary.fee === undefined ? (
+                <BlueText style={stylesHook.feeFiatText}>{loc.multisig.fee_unknown}</BlueText>
+              ) : (
+                <>
+                  <BlueText style={stylesHook.feeFiatText}>
+                    {loc.formatString(loc.multisig.fee, { number: currency.satoshiToLocalCurrency(summary.fee) })} -{' '}
+                  </BlueText>
+                  <BlueText>{loc.formatString(loc.multisig.fee_btc, { number: currency.satoshiToBTC(summary.fee) })}</BlueText>
+                </>
+              )}
             </View>
           </View>
         )}
@@ -479,12 +530,54 @@ const styles = StyleSheet.create({
     marginBottom: 22,
     paddingHorizontal: 24,
   },
-  destinationTextContainer: {
+  // Bounded by the space above the fee, so that a long list scrolls instead of running into the buttons.
+  listContainer: {
+    flex: 1,
+    padding: 20,
+  },
+  list: {
+    flexGrow: 0,
+  },
+  summary: {
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  summaryRow: {
     flexDirection: 'row',
-    marginBottom: 4,
-    paddingHorizontal: 60,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  summaryLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  summaryText: {
     fontSize: 14,
-    justifyContent: 'center',
+  },
+  input: {
+    paddingLeft: 16,
+    paddingBottom: 8,
+  },
+  inputText: {
+    fontSize: 12,
+  },
+  output: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  outputLabel: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    textAlign: 'center',
+  },
+  outputText: {
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  showFullScript: {
+    textDecorationLine: 'underline',
+    paddingVertical: 8,
   },
   textFiat: {
     fontSize: 16,
@@ -494,18 +587,6 @@ const styles = StyleSheet.create({
   textBtc: {
     fontWeight: 'bold',
     fontSize: 30,
-  },
-  textAlignCenter: {
-    textAlign: 'center',
-  },
-  textDestinationFirstFour: {
-    fontSize: 14,
-  },
-  textDestination: {
-    paddingTop: 10,
-    paddingBottom: 40,
-    fontSize: 14,
-    flexWrap: 'wrap',
   },
   vaultKeyText: { fontSize: 18, fontWeight: 'bold' },
   vaultKeyTextWrapper: { justifyContent: 'center', alignItems: 'center', paddingLeft: 16 },
