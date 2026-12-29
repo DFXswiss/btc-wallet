@@ -418,4 +418,26 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(screen.queryByText(loc.multisig.not_part_of_multisig)).toBeNull();
     expect(screen.queryByTestId('PsbtMultisigSignButton')).toBeNull();
   });
+
+  it('offers to send, but not to sign, a complete PSBT that the vault cannot sign', () => {
+    wallet.canSignThisPsbt.mockReturnValue(false);
+    wallet.ownsAllPsbtInputs.mockReturnValue(false);
+    wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2);
+    const copy = makePsbt();
+    activePsbt.clone = () => copy;
+    const screen = renderPsbt();
+
+    expect(screen.queryByText(loc.multisig.psbt_input_not_in_vault)).toBeNull();
+    expect(screen.getByTestId('PsbtMultisigSignButton')).toBeDisabled();
+    expect(screen.getByTestId('PsbtMultisigConfirmButton')).not.toBeDisabled();
+    expect(activePsbt.finalizeAllInputs).not.toHaveBeenCalled();
+    screen.unmount();
+
+    copy.extractTransaction.mockImplementation(() => {
+      throw new Error('Not finalized');
+    });
+    const incomplete = renderPsbt();
+    expect(incomplete.getByText(loc.multisig.psbt_input_not_in_vault)).toBeTruthy();
+    expect(incomplete.queryByTestId('PsbtMultisigConfirmButton')).toBeNull();
+  });
 });

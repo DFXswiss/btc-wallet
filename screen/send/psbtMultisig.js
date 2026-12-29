@@ -286,6 +286,21 @@ const PsbtMultisig = () => {
     return howManySignaturesWeHave >= wallet.getM();
   };
 
+  // a PSBT that already has all signatures needs none of this wallet, so it can be sent even if it cannot be signed here
+  const isComplete = () => {
+    if (!isConfirmEnabled()) return false;
+    try {
+      const copy = psbt.clone();
+      try {
+        copy.finalizeAllInputs();
+      } catch (_) {} // same as in onConfirm()
+      copy.extractTransaction();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
   const destinationAddress = () => {
     // eslint-disable-next-line prefer-const
     let destinationAddressView = [];
@@ -396,7 +411,7 @@ const PsbtMultisig = () => {
           {psbt.toHex()}
         </Text>
       )}
-      {!canSignThisPsbt ? (
+      {!canSignThisPsbt && !isComplete() ? (
         <View style={styles.marginNotPartOfMultisig}>
           <BlueText style={styles.marginNotPartOfMultisigText}>
             {ownsAllPsbtInputs ? loc.multisig.not_part_of_multisig : loc.multisig.psbt_input_not_in_vault}
