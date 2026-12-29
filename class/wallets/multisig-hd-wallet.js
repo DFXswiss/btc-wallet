@@ -1264,6 +1264,15 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
     if (!utxo) return false;
 
     const input = psbt.data.inputs[inputIndex];
+    if (input.finalScriptSig || input.finalScriptWitness) {
+      // finalizing removes derivations and scripts, and nothing is left to sign: the address has to be a known one
+      try {
+        return this.weOwnAddress(bitcoin.address.fromOutputScript(utxo.script));
+      } catch (_) {
+        return false;
+      }
+    }
+
     const isSame = (a, b) => (a && b ? a.equals(b) : !a && !b);
     const checked = new Set();
     for (const { path } of input.bip32Derivation || []) {
@@ -1283,7 +1292,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
   /**
    * @param psbt {Psbt}
-   * @returns {boolean} TRUE if every input of the PSBT spends an output of this vault
+   * @returns {boolean} TRUE if the data in the PSBT proves for every input that it spends an output of this vault
    */
   ownsAllPsbtInputs(psbt) {
     return psbt.inputCount > 0 && psbt.data.inputs.every((_, inputIndex) => this._ownsPsbtInput(psbt, inputIndex));

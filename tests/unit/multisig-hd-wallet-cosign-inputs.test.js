@@ -284,6 +284,22 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
       assert.deepStrictEqual(signatureCounts(psbt), [0]);
     });
 
+    it('knows a finalized input by the address it spends', () => {
+      const wallet = makeVault(format, [MNEMONIC_A]);
+      const psbt = makePsbt([vaultInput(format, 0, 0), vaultInput(format, 1, 1, { salt: 2 })]);
+      makeVault(format, [MNEMONIC_B]).cosignPsbt(psbt);
+      const rootC = bip32.fromSeed(bip39.mnemonicToSeedSync(MNEMONIC_C));
+      psbt.signAllInputsHD(rootC).finalizeInput(1);
+      const received = bitcoin.Psbt.fromBase64(psbt.toBase64());
+      assert.strictEqual(received.data.inputs[1].bip32Derivation, undefined);
+      assert.strictEqual(wallet.canSignThisPsbt(received), true);
+      assert.strictEqual(wallet.calculateHowManySignaturesWeHaveFromPsbt(received), 2);
+
+      const other = makePsbt([vaultInput(format, 0, 0), singleKeyInput()]);
+      other.signInputHD(1, bip32.fromSeed(bip39.mnemonicToSeedSync(MNEMONIC_A))).finalizeInput(1);
+      assertRefused(wallet, other);
+    });
+
     it('co-signs a transaction the vault itself created', () => {
       const wallet = makeVault(format, [MNEMONIC_A]);
       const { hash, index, nonWitnessUtxo } = vaultInput(format, 0, 0);
