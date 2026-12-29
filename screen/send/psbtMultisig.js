@@ -189,10 +189,16 @@ const PsbtMultisig = () => {
   const onSign = async () => {
     try {
       setIsSigning(true);
-      setHasSigned(true);
       await new Promise(resolve => setTimeout(resolve, 100));
       wallet.cosignPsbt(psbt);
-    } catch (_) {}
+      setHasSigned(true);
+    } catch (error) {
+      if (error.code === 'PSBT_INPUT_NOT_IN_VAULT') {
+        alert(loc.multisig.psbt_input_not_in_vault);
+      } else {
+        setHasSigned(true);
+      }
+    }
     setIsSigning(false);
   };
 
@@ -353,6 +359,7 @@ const PsbtMultisig = () => {
 
   const isTxSigned = useMemo(() => psbt && wallet.hasCosignerSignedPSBT(psbt), [isSignign, hasSigned, psbt]);
   const canSignThisPsbt = useMemo(() => psbt && wallet.canSignThisPsbt(psbt), [psbt]);
+  const ownsAllPsbtInputs = canSignThisPsbt || wallet.ownsAllPsbtInputs(psbt);
 
   return (
     <SafeBlueArea style={stylesHook.root}>
@@ -391,7 +398,9 @@ const PsbtMultisig = () => {
       )}
       {!canSignThisPsbt ? (
         <View style={styles.marginNotPartOfMultisig}>
-          <BlueText style={styles.marginNotPartOfMultisigText}>{loc.multisig.not_part_of_multisig}</BlueText>
+          <BlueText style={styles.marginNotPartOfMultisigText}>
+            {ownsAllPsbtInputs ? loc.multisig.not_part_of_multisig : loc.multisig.psbt_input_not_in_vault}
+          </BlueText>
         </View>
       ) : isTxSigned ? (
         <>
@@ -402,7 +411,7 @@ const PsbtMultisig = () => {
       ) : (
         <View style={styles.marginConfirmButton}>
           <BlueButton
-            disabled={hasSigned || isConfirmEnabled()}
+            disabled={isSignign || hasSigned || isConfirmEnabled()}
             title="Sign"
             isLoading={isSignign}
             onPress={onSign}

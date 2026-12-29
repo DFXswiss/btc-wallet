@@ -274,7 +274,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
     return address;
   }
 
-  _getAddressFromNode(nodeIndex, index) {
+  _getPubkeysFromNode(nodeIndex, index) {
     const pubkeys = [];
     for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
       this._nodes = this._nodes || [];
@@ -292,6 +292,12 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
       pubkeys.push(_node.derive(index).publicKey);
     }
+
+    return pubkeys;
+  }
+
+  _getAddressFromNode(nodeIndex, index) {
+    const pubkeys = this._getPubkeysFromNode(nodeIndex, index);
 
     if (this.isWrappedSegwit()) {
       const { address } = bitcoin.payments.p2sh({
@@ -1203,13 +1209,103 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   /**
+   * Scripts of the address at the given position, for the same format as _getAddressFromNode()
+   *
+   * @returns {{ output: Buffer, redeemScript?: Buffer, witnessScript?: Buffer }}
+   */
+  _getScriptsFromNode(nodeIndex, index) {
+    const p2ms = bitcoin.payments.p2ms({ m: this._m, pubkeys: MultisigHDWallet.sortBuffers(this._getPubkeysFromNode(nodeIndex, index)) });
+
+    if (this.isWrappedSegwit()) {
+      const p2wsh = bitcoin.payments.p2wsh({ redeem: p2ms });
+      return { output: bitcoin.payments.p2sh({ redeem: p2wsh }).output, redeemScript: p2wsh.output, witnessScript: p2ms.output };
+    } else if (this.isNativeSegwit()) {
+      return { output: bitcoin.payments.p2wsh({ redeem: p2ms }).output, witnessScript: p2ms.output };
+    } else if (this.isLegacy()) {
+      return { output: bitcoin.payments.p2sh({ redeem: p2ms }).output, redeemScript: p2ms.output };
+    }
+
+    throw new Error('Dont know how to make scripts');
+  }
+
+  /**
+   * Output that a PSBT input spends, or false if the data on it is missing or contradictory
+   *
+   * @returns {{ script: Buffer, value: number }|false}
+   */
+  static _getPsbtInputUtxo(psbt, inputIndex) {
+    const { witnessUtxo, nonWitnessUtxo } = psbt.data.inputs[inputIndex];
+    if (!nonWitnessUtxo) return witnessUtxo || false;
+
+    let prevTx;
+    try {
+      prevTx = bitcoin.Transaction.fromBuffer(nonWitnessUtxo);
+    } catch (_) {
+      return false;
+    }
+
+    const { hash, index } = psbt.txInputs[inputIndex];
+    const utxo = prevTx.outs[index];
+    if (!utxo || !prevTx.getHash().equals(hash)) return false;
+    if (witnessUtxo && (witnessUtxo.value !== utxo.value || !witnessUtxo.script.equals(utxo.script))) return false;
+    return utxo;
+  }
+
+  /**
+   * Whether a PSBT input spends an output of this vault. What decides is the script being spent: it has to be the one
+   * the vault derives itself. The ending of the derivation paths only hints at which position to derive, so the position
+   * may be one this device has not seen yet, and fingerprints, path prefixes and pubkeys do not matter.
+   *
+   * @returns {boolean}
+   */
+  _ownsPsbtInput(psbt, inputIndex) {
+    const utxo = MultisigHDWallet._getPsbtInputUtxo(psbt, inputIndex);
+    if (!utxo) return false;
+
+    const input = psbt.data.inputs[inputIndex];
+    const isSame = (a, b) => (a && b ? a.equals(b) : !a && !b);
+    const checked = new Set();
+    for (const { path } of input.bip32Derivation || []) {
+      // same reading of the path as in cosignPsbt()
+      const [internal, index] = path.split('/').slice(-2).map(Number);
+      const nodeIndex = internal ? 1 : 0;
+      if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) continue;
+      if (checked.has(`${nodeIndex}/${index}`)) continue;
+      checked.add(`${nodeIndex}/${index}`);
+
+      const { output, redeemScript, witnessScript } = this._getScriptsFromNode(nodeIndex, index);
+      if (!output.equals(utxo.script)) continue;
+      // a non-segwit input can only be signed with the whole previous transaction
+      if (!witnessScript && !input.nonWitnessUtxo) return false;
+      return isSame(input.redeemScript, redeemScript) && isSame(input.witnessScript, witnessScript);
+    }
+
+    return false;
+  }
+
+  /**
+   * @param psbt {Psbt}
+   * @returns {boolean} TRUE if every input of the PSBT spends an output of this vault
+   */
+  ownsAllPsbtInputs(psbt) {
+    return psbt.inputCount > 0 && psbt.data.inputs.every((_, inputIndex) => this._ownsPsbtInput(psbt, inputIndex));
+  }
+
+  /**
    * Tries to signs passed psbt object (by reference). If there are enough signatures - tries to finalize psbt
    * and returns Transaction (ready to extract hex)
+   * Throws an Error with `code = 'PSBT_INPUT_NOT_IN_VAULT'` and signs nothing if an input does not belong to this vault
    *
    * @param psbt {Psbt}
    * @returns {{ tx: Transaction }}
    */
   cosignPsbt(psbt) {
+    if (!this.ownsAllPsbtInputs(psbt)) {
+      const error = new Error('Not signed: every input of the transaction has to belong to this vault');
+      error.code = 'PSBT_INPUT_NOT_IN_VAULT';
+      throw error;
+    }
+
     for (let cc = 0; cc < psbt.inputCount; cc++) {
       for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
         if (MultisigHDWallet.isXpubString(cosigner)) continue;
@@ -1395,31 +1491,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   canSignThisPsbt(psbt) {
-    if (this.howManySignaturesCanWeMake() === 0) return false;
-
-    const [cosigner] = this._cosigners.filter(cosigner => !MultisigHDWallet.isXpubString(cosigner));
-    if (!cosigner) return false;
-
-    const xpub = this._getXpubFromCosigner(cosigner);
-    const masterNode = bip32.fromBase58(xpub);
-
-    for (const input of psbt.data.inputs) {
-      if (!input.bip32Derivation) continue;
-
-      for (const derivation of input.bip32Derivation) {
-        try {
-          const relativePath = derivation.path.split('/').slice(-2).join('/');
-          const child = masterNode.derivePath(relativePath);
-
-          if (psbt.inputHasPubkey(0, child.publicKey)) {
-            return true;
-          }
-        } catch (e) {
-          continue;
-        }
-      }
-    }
-
-    return false;
+    // the scripts of this vault contain a pubkey of every cosigner, so any key we hold is good for each of its inputs
+    return this.howManySignaturesCanWeMake() > 0 && this.ownsAllPsbtInputs(psbt);
   }
 }

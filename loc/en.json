@@ -577,6 +577,7 @@
     "enter_descriptor": "Enter Descriptor",
     "invalid_multisig_descriptor": "Invalid multisig descriptor",
     "not_part_of_multisig": "Your wallet is not part of this multisig setup",
+    "psbt_input_not_in_vault": "This transaction cannot be signed: not all of its inputs could be confirmed as belonging to this vault.",
     "calculating_cosigners": "Calculating {m} of {n} cosigners"
   },
   "is_it_my_address": {
