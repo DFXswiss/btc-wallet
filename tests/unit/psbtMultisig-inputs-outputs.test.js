@@ -40,6 +40,11 @@ jest.mock('../../class/biometrics', () => ({
 const PsbtMultisig = require('../../screen/send/psbtMultisig').default;
 const { BlueStorageContext } = require('../../blue_modules/storage-context');
 const loc = require('../../loc').default;
+const currency = require('../../blue_modules/currency');
+
+// a fixed rate, so that rendering fiat amounts needs no network
+currency._setExchangeRate('BTC_USD', 10000);
+currency._setSkipUpdateExchangeRate();
 
 const mnemonics = [bip39.generateMnemonic(), bip39.generateMnemonic()];
 
