@@ -133,7 +133,7 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(screen.getAllByTestId('ItemSigned')).toHaveLength(1);
     expect(screen.getAllByTestId('ItemUnsigned')).toHaveLength(1);
     fireEvent(screen.UNSAFE_getByType(FlatList), 'layout', { nativeEvent: { layout: { height: 240 } } });
-    expect(screen.getByTestId('PsbtMultisigFee')).toHaveTextContent('0.00001234 BTC');
+    expect(screen.getByTestId('PsbtMultisigFee')).toHaveTextContent('Fee: $1234 - 0.00001234 BTC');
     await waitFor(() => expect(Biometric.isBiometricUseCapableAndEnabled).toHaveBeenCalled());
   });
 

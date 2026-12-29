@@ -149,7 +149,7 @@ describe('PsbtMultisig without bip322SessionId (send flow as on develop)', () =>
     expect(mockAddListener).not.toHaveBeenCalled();
     expect(confirmButtonProps(screen).title).toBe(loc.send.confirm_sendNow);
     expect(screen.queryByText(loc.multisig.bip322_login_title)).toBeNull();
-    expect(screen.getByTestId('PsbtMultisigFee')).toHaveTextContent('0.00001234 BTC');
+    expect(screen.getByTestId('PsbtMultisigFee')).toHaveTextContent('Fee: $1234 - 0.00001234 BTC');
 
     screen.unmount();
     expect(mockUnsubscribe).not.toHaveBeenCalled();
@@ -215,7 +215,7 @@ describe('PsbtMultisig with bip322SessionId (BIP-322 co-signing)', () => {
     expect(screen.getByText(loc.multisig.bip322_login_title)).toBeTruthy();
     expect(confirmButtonProps(screen).title).toBe(loc.multisig.confirm);
     expect(screen.queryByTestId('PsbtMultisigFee')).toBeNull();
-    expect(screen.queryByTestId('PsbtMultisigOutput')).toBeNull();
+    expect(screen.queryByTestId('PsbtMultisigRecipient')).toBeNull();
     expect(mockSetOptions).toHaveBeenCalledWith({ title: loc.multisig.bip322_login_header });
     screen.unmount();
   });
