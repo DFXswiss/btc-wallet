@@ -93,6 +93,7 @@ const singleKeyInput = () => {
     hash: tx.getId(),
     index: 1,
     witnessUtxo: { script: output, value: 50000 },
+    nonWitnessUtxo: tx.toBuffer(),
     bip32Derivation: [{ masterFingerprint: Buffer.from(root.fingerprint), path, pubkey }],
   };
 };
@@ -296,21 +297,26 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
     });
   });
 
-  it.each(['p2wsh', 'p2sh-p2wsh'])('%s: accepts witnessUtxo alone, but not one that contradicts the previous transaction', format => {
+  it.each(['p2wsh', 'p2sh-p2wsh'])('%s: refuses a witnessUtxo that the previous transaction does not confirm', format => {
     const wallet = makeVault(format, [MNEMONIC_A]);
     const own = vaultInput(format, 0, 0);
-    const psbt = makePsbt([omit(own, 'nonWitnessUtxo')]);
-    wallet.cosignPsbt(psbt);
-    assert.deepStrictEqual(signatureCounts(psbt), [1]);
+    assertRefused(wallet, makePsbt([omit(own, 'nonWitnessUtxo')]));
+
+    // describes an output of the vault, but spends another one
+    const { hash, index, nonWitnessUtxo } = singleKeyInput();
+    assertRefused(wallet, makePsbt([own, { ...omit(own, 'nonWitnessUtxo'), hash, index }]));
+    assertRefused(wallet, makePsbt([own, { ...own, hash, index, nonWitnessUtxo }]));
 
     const otherValue = makePsbt([own]);
     otherValue.data.inputs[0].witnessUtxo = { ...own.witnessUtxo, value: 1 };
     assertRefused(wallet, otherValue);
+  });
 
-    const otherScript = makePsbt([own]);
-    delete otherScript.data.inputs[0].nonWitnessUtxo;
-    otherScript.data.inputs[0].witnessUtxo = singleKeyInput().witnessUtxo;
-    assertRefused(wallet, otherScript);
+  it('keeps the addresses of a vault with a path for one cosigner after export and import', () => {
+    const wallet = makeVault('p2wsh', [MNEMONIC_A, MNEMONIC_B], [{ path: "m/47'/0'/0'/1'" }, {}, {}]);
+    const imported = new MultisigHDWallet();
+    imported.setSecret(wallet.getSecret());
+    assert.strictEqual(imported._getExternalAddressByIndex(0), wallet._getExternalAddressByIndex(0));
   });
 
   it('p2sh: needs the previous transaction, witnessUtxo alone is not enough', () => {

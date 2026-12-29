@@ -589,11 +589,13 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
         default:
           if (key && value && MultisigHDWallet.isXpubString(value.trim())) {
             this.addCosigner(value.trim(), key, customPathForCurrentCosigner);
+            if (this._derivationPath) customPathForCurrentCosigner = false; // the next cosigner has its own or the global one
           } else if (key.replace('#', '').trim() === 'derivation') {
             customPathForCurrentCosigner = value.trim();
           } else if (key === 'seed') {
             const [seed, passphrase] = value.split(' - ');
             this.addCosigner(seed.trim(), false, customPathForCurrentCosigner, passphrase);
+            if (this._derivationPath) customPathForCurrentCosigner = false;
           }
           break;
       }
@@ -1229,13 +1231,14 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   /**
-   * Output that a PSBT input spends, or false if the data on it is missing or contradictory
+   * Output that a PSBT input spends, or false if the data on it is missing or contradictory. Only the previous
+   * transaction is tied to the input, by its txid; witnessUtxo alone could describe any other output.
    *
    * @returns {{ script: Buffer, value: number }|false}
    */
   static _getPsbtInputUtxo(psbt, inputIndex) {
     const { witnessUtxo, nonWitnessUtxo } = psbt.data.inputs[inputIndex];
-    if (!nonWitnessUtxo) return witnessUtxo || false;
+    if (!nonWitnessUtxo) return false;
 
     let prevTx;
     try {
@@ -1275,8 +1278,6 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
       const { output, redeemScript, witnessScript } = this._getScriptsFromNode(nodeIndex, index);
       if (!output.equals(utxo.script)) continue;
-      // a non-segwit input can only be signed with the whole previous transaction
-      if (!witnessScript && !input.nonWitnessUtxo) return false;
       return isSame(input.redeemScript, redeemScript) && isSame(input.witnessScript, witnessScript);
     }
 
