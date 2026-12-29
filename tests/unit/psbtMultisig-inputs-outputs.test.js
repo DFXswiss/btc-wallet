@@ -268,11 +268,11 @@ describe('summarizeMultisigPsbt', () => {
     expect(backToVault).toBe(0);
   });
 
-  it('knows the amount of a segwit vault input without its previous transaction', () => {
+  it('leaves the amount of a segwit vault input unknown without its previous transaction', () => {
     const psbt = new bitcoin.Psbt();
     const script = bitcoin.address.toOutputScript(vault._getExternalAddressByIndex(0));
     psbt.addInput({ hash: Buffer.alloc(32, 1), index: 0, witnessUtxo: { script, value: 5000 } });
-    expect(summarizeMultisigPsbt(psbt, vault).inputTotal).toBe(5000);
+    expect(summarizeMultisigPsbt(psbt, vault)).toMatchObject({ inputTotal: undefined, fee: undefined });
   });
 
   it('leaves an amount unknown that nothing in the PSBT proves', () => {

@@ -15,7 +15,7 @@ const mockRouteParams = { walletID: 'multisig-wallet', psbtBase64: 'initial' };
 
 const makePsbt = () => ({
   txInputs: [{ hash: Buffer.alloc(32, 1), index: 0 }],
-  data: { inputs: [{ witnessUtxo: { script: Buffer.alloc(0), value: 11234 } }] },
+  data: { inputs: [{ nonWitnessUtxo: Buffer.alloc(0) }] },
   txOutputs: [
     { address: 'bc1qexternal0000000000000000000000000000000', value: 1000 },
     { address: 'bc1qowned00000000000000000000000000000000', value: 2000 },
@@ -61,8 +61,10 @@ jest.mock('../../blue_modules/currency', () => ({
 jest.mock('react-native-haptic-feedback', () => ({ trigger: mockHaptic }));
 jest.mock('bitcoinjs-lib', () => ({
   Psbt: { fromBase64: mockFromBase64 },
-  Transaction: { fromHex: mockTransactionFromHex },
-  address: { fromOutputScript: () => 'bc1qowned11111111111111111111111111111111' },
+  Transaction: {
+    fromHex: mockTransactionFromHex,
+    fromBuffer: () => ({ getHash: () => Buffer.alloc(32, 1), outs: [{ value: 11234 }] }),
+  },
 }));
 
 const PsbtMultisig = require('../../screen/send/psbtMultisig').default;
@@ -101,7 +103,6 @@ beforeEach(() => {
     weOwnAddress: jest.fn(address => address.includes('owned')),
     hasCosignerSignedPSBT: jest.fn(() => false),
     canSignThisPsbt: jest.fn(() => true),
-    isSegwit: jest.fn(() => true),
     calculateHowManySignaturesWeHaveFromPsbt: jest.fn(() => 0),
     cosignPsbt: jest.fn(),
     broadcastTx: jest.fn(() => Promise.resolve(true)),

@@ -51,7 +51,6 @@ const wallet = {
   weOwnAddress: () => false,
   hasCosignerSignedPSBT: () => false,
   canSignThisPsbt: () => true,
-  isSegwit: () => true,
   calculateHowManySignaturesWeHaveFromPsbt: () => 0,
 };
 

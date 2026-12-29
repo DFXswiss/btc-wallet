@@ -1,6 +1,6 @@
 import * as bitcoin from 'bitcoinjs-lib';
 
-type VaultWallet = { weOwnAddress: (address: string) => boolean; isSegwit: () => boolean };
+type VaultWallet = { weOwnAddress: (address: string) => boolean };
 
 type PsbtSummary = {
   inputs: { outpoint: string; value?: number }[];
@@ -15,34 +15,22 @@ type PsbtSummary = {
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-const isVaultScript = (script: Buffer, wallet: VaultWallet) => {
-  try {
-    return wallet.weOwnAddress(bitcoin.address.fromOutputScript(script));
-  } catch (_) {
-    return false; // script without an address
-  }
-};
-
 /**
- * Amount of one input in satoshis, or undefined if the PSBT does not establish it: either the previous transaction is
- * attached, matches the txid being spent and is not contradicted, or it is a segwit input of the vault, whose signature
- * covers the amount.
+ * Amount of one input in satoshis, or undefined if the PSBT does not establish it. Only the previous transaction does:
+ * it has to be attached, match the txid being spent and not be contradicted by witnessUtxo.
  */
-const getInputValue = (psbt: bitcoin.Psbt, index: number, wallet: VaultWallet): number | undefined => {
+const getInputValue = (psbt: bitcoin.Psbt, index: number): number | undefined => {
   const { hash, index: vout } = psbt.txInputs[index];
   const { nonWitnessUtxo, witnessUtxo } = psbt.data.inputs[index];
+  if (!nonWitnessUtxo) return undefined;
 
-  if (nonWitnessUtxo) {
-    try {
-      const previousTx = bitcoin.Transaction.fromBuffer(nonWitnessUtxo);
-      const value = previousTx.getHash().equals(hash) ? previousTx.outs[vout]?.value : undefined;
-      return witnessUtxo && witnessUtxo.value !== value ? undefined : value;
-    } catch (_) {
-      return undefined;
-    }
+  try {
+    const previousTx = bitcoin.Transaction.fromBuffer(nonWitnessUtxo);
+    const value = previousTx.getHash().equals(hash) ? previousTx.outs[vout]?.value : undefined;
+    return witnessUtxo && witnessUtxo.value !== value ? undefined : value;
+  } catch (_) {
+    return undefined;
   }
-
-  return witnessUtxo && wallet.isSegwit() && isVaultScript(witnessUtxo.script, wallet) ? witnessUtxo.value : undefined;
 };
 
 /**
@@ -52,7 +40,7 @@ const getInputValue = (psbt: bitcoin.Psbt, index: number, wallet: VaultWallet): 
 export function summarizeMultisigPsbt(psbt: bitcoin.Psbt, wallet: VaultWallet): PsbtSummary {
   const inputs = psbt.txInputs.map((input, index) => ({
     outpoint: `${Buffer.from(input.hash).reverse().toString('hex')}:${input.index}`,
-    value: getInputValue(psbt, index, wallet),
+    value: getInputValue(psbt, index),
   }));
   const outputs = psbt.txOutputs.map(({ address, script, value }) => ({
     address,
