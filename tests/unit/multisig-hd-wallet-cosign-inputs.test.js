@@ -284,17 +284,23 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
       assert.deepStrictEqual(signatureCounts(psbt), [0]);
     });
 
-    it('knows a finalized input by the address it spends', () => {
+    it.each([0, 1])('knows a finalized input by the address it spends, and signs the other one (finalized: %i)', finalized => {
       const wallet = makeVault(format, [MNEMONIC_A]);
       const psbt = makePsbt([vaultInput(format, 0, 0), vaultInput(format, 1, 1, { salt: 2 })]);
       makeVault(format, [MNEMONIC_B]).cosignPsbt(psbt);
       const rootC = bip32.fromSeed(bip39.mnemonicToSeedSync(MNEMONIC_C));
-      psbt.signAllInputsHD(rootC).finalizeInput(1);
+      psbt.signInputHD(finalized, rootC).finalizeInput(finalized);
       const received = bitcoin.Psbt.fromBase64(psbt.toBase64());
-      assert.strictEqual(received.data.inputs[1].bip32Derivation, undefined);
+      assert.strictEqual(received.data.inputs[finalized].bip32Derivation, undefined);
       assert.strictEqual(wallet.canSignThisPsbt(received), true);
-      assert.strictEqual(wallet.calculateHowManySignaturesWeHaveFromPsbt(received), 2);
+      assert.strictEqual(wallet.calculateHowManySignaturesWeHaveFromPsbt(received), 1);
 
+      assert.strictEqual(wallet.cosignPsbt(received).tx.ins.length, 2);
+      assert.strictEqual(wallet.calculateHowManySignaturesWeHaveFromPsbt(received), 2);
+    });
+
+    it('refuses a finalized input of another wallet', () => {
+      const wallet = makeVault(format, [MNEMONIC_A]);
       const other = makePsbt([vaultInput(format, 0, 0), singleKeyInput()]);
       other.signInputHD(1, bip32.fromSeed(bip39.mnemonicToSeedSync(MNEMONIC_A))).finalizeInput(1);
       assertRefused(wallet, other);
@@ -333,6 +339,11 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
     const otherValue = makePsbt([own]);
     otherValue.data.inputs[0].witnessUtxo = { ...own.witnessUtxo, value: 1 };
     assertRefused(wallet, otherValue);
+  });
+
+  it.each(['p2wsh', 'p2sh-p2wsh'])('%s: counts the value of every input in the fee, with and without witnessUtxo', format => {
+    const psbt = makePsbt([vaultInput(format, 0, 0), omit(vaultInput(format, 0, 1, { salt: 2 }), 'witnessUtxo')]);
+    assert.strictEqual(makeVault(format, []).calculateFeeFromPsbt(psbt), 160000);
   });
 
   it('keeps the addresses of a setup file with a path for a seed, and co-signs for them', () => {

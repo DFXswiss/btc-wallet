@@ -262,7 +262,14 @@ const PsbtMultisig = () => {
     try {
       try {
         psbt.finalizeAllInputs();
-      } catch (_) {} // ignore if it is already finalized
+      } catch (_) {
+        // it stops at an input that is already finalized, so finalize the remaining ones
+        for (let i = 0; i < psbt.inputCount; i++) {
+          try {
+            psbt.finalizeInput(i);
+          } catch (e) {} // ignore if it is already finalized
+        }
+      }
 
       if (launchedBy) {
         // we must navigate back to the screen who requested psbt (instead of broadcasting it ourselves)

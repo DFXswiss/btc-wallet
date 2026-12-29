@@ -388,6 +388,23 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('finalizes the remaining inputs on confirmation when the first one is already finalized', async () => {
+    mockRouteParams.launchedBy = 'CreateChannel';
+    wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2);
+    const finalized = [0];
+    activePsbt.inputCount = 3;
+    activePsbt.finalizeInput = jest.fn(index => {
+      if (finalized.includes(index)) throw new Error('No script found');
+      finalized.push(index);
+    });
+    activePsbt.finalizeAllInputs.mockImplementation(() => [0, 1, 2].forEach(activePsbt.finalizeInput));
+    const screen = renderPsbt();
+    fireEvent.press(screen.getByTestId('PsbtMultisigConfirmButton'));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('CreateChannel', { psbt: activePsbt }));
+    expect(finalized).toEqual([0, 1, 2]);
+  });
+
   it('reports a failure to extract the transaction on confirmation', async () => {
     wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2);
     activePsbt.extractTransaction.mockImplementation(() => {
@@ -413,6 +430,7 @@ describe('PsbtMultisig user-visible branches', () => {
     wallet.canSignThisPsbt.mockReturnValue(false);
     wallet.ownsAllPsbtInputs.mockReturnValue(false);
     wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2); // also when it has all signatures
+    activePsbt.clone = () => makePsbt(); // and a copy of it can be extracted
     const screen = renderPsbt();
 
     expect(screen.getByText(loc.multisig.psbt_input_not_in_vault)).toBeTruthy();

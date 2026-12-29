@@ -10,7 +10,6 @@ const BlueElectrum = require('../../blue_modules/BlueElectrum');
 const bip32 = BIP32Factory(ecc);
 const bitcoin = require('bitcoinjs-lib');
 const createHash = require('create-hash');
-const reverse = require('buffer-reverse');
 const mn = require('electrum-mnemonic');
 const { buildToSignPsbt, extractSimpleSignature, verifyBip322Signature, BIP322_INCOMPLETE_PSBT } = require('../bip322');
 
@@ -1163,30 +1162,9 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
   calculateFeeFromPsbt(psbt) {
     let goesIn = 0;
-    const cacheUtxoAmounts = {};
-    for (const inp of psbt.data.inputs) {
-      if (inp.witnessUtxo && inp.witnessUtxo.value) {
-        // segwit input
-        goesIn += inp.witnessUtxo.value;
-      } else if (inp.nonWitnessUtxo) {
-        // non-segwit input
-        // lets parse this transaction and cache how much each input was worth
-        const inputTx = bitcoin.Transaction.fromHex(inp.nonWitnessUtxo);
-        let index = 0;
-        for (const out of inputTx.outs) {
-          cacheUtxoAmounts[inputTx.getId() + ':' + index] = out.value;
-          index++;
-        }
-      }
-    }
-
-    if (goesIn === 0) {
-      // means we failed to get amounts that go in previously, so lets use utxo amounts cache we've build
-      // from non-segwit inputs
-      for (const inp of psbt.txInputs) {
-        const cacheKey = reverse(inp.hash).toString('hex') + ':' + inp.index;
-        if (cacheUtxoAmounts[cacheKey]) goesIn += cacheUtxoAmounts[cacheKey];
-      }
+    for (const [inputIndex, inp] of psbt.data.inputs.entries()) {
+      const utxo = MultisigHDWallet._getPsbtInputUtxo(psbt, inputIndex) || inp.witnessUtxo;
+      if (utxo) goesIn += utxo.value;
     }
 
     let goesOut = 0;
@@ -1198,14 +1176,16 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   calculateHowManySignaturesWeHaveFromPsbt(psbt) {
-    let sigsHave = 0;
-    for (const inp of psbt.data.inputs) {
-      sigsHave = Math.max(sigsHave, inp.partialSig?.length || 0);
-      if (inp.finalScriptSig || inp.finalScriptWitness) sigsHave = this.getM(); // hacky, but it means we have enough
-      // He who knows that enough is enough will always have enough. Lao Tzu
-    }
+    if (psbt.inputCount === 0) return 0;
 
-    return sigsHave;
+    // every input needs its own signatures, so the one with the fewest counts
+    return Math.min(
+      ...psbt.data.inputs.map(inp => {
+        if (inp.finalScriptSig || inp.finalScriptWitness) return this.getM(); // hacky, but it means we have enough
+        // He who knows that enough is enough will always have enough. Lao Tzu
+        return inp.partialSig?.length || 0;
+      }),
+    );
   }
 
   /**
@@ -1367,7 +1347,10 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
     let tx = false;
     if (this.calculateHowManySignaturesWeHaveFromPsbt(psbt) >= this.getM()) {
-      tx = psbt.finalizeAllInputs().extractTransaction();
+      psbt.data.inputs.forEach((input, inputIndex) => {
+        if (!input.finalScriptSig && !input.finalScriptWitness) psbt.finalizeInput(inputIndex);
+      });
+      tx = psbt.extractTransaction();
     }
 
     return { tx };
