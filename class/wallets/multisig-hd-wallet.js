@@ -208,7 +208,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
       if (!bip39.validateMnemonic(key)) throw new Error('Not a valid mnemonic phrase');
       const seed = bip39.mnemonicToSeedSync(key, passphrase);
       const root = bip32.fromSeed(seed);
-      const child = root.derivePath(this._derivationPath).neutered();
+      const child = root.derivePath(path || this._derivationPath).neutered();
       fingerprint = fingerprint || AbstractHDElectrumWallet.seedToFingerprint(seed);
       xpub = child.toBase58();
     }
