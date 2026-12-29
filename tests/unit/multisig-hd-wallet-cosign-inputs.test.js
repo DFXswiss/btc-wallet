@@ -28,12 +28,14 @@ const makeVault = (format, mine, overrides = [{}, {}, {}]) => {
   w.setDerivationPath(FORMATS[format]);
   w.setM(2);
   [MNEMONIC_A, MNEMONIC_B, MNEMONIC_C].forEach((mnemonic, i) => {
-    const { path, passphrase, fingerprint } = overrides[i];
-    if (mine.includes(mnemonic)) {
-      w.addCosigner(mnemonic, fingerprint, path, passphrase);
+    const { path, passphrase } = overrides[i];
+    if (mine.includes(mnemonic) && !path) {
+      w.addCosigner(mnemonic, undefined, undefined, passphrase);
     } else {
       const xpub = MultisigHDWallet.seedToXpub(mnemonic, path || FORMATS[format], passphrase);
-      w.addCosigner(xpub, fingerprint || MultisigHDWallet.mnemonicToFingerprint(mnemonic, passphrase), path);
+      w.addCosigner(xpub, MultisigHDWallet.mnemonicToFingerprint(mnemonic, passphrase), path);
+      // as the app does it for a key with its own path
+      if (mine.includes(mnemonic)) w.replaceCosignerXpubWithSeed(i + 1, mnemonic, passphrase);
     }
   });
   return w;
@@ -331,6 +333,11 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
     const psbt = makePsbt(inputs);
     wallet.cosignPsbt(psbt);
     assert.deepStrictEqual(signatureCounts(psbt), [1, 1]);
+    assert.strictEqual(wallet.hasCosignerSignedPSBT(psbt), true);
+
+    // scripts with the seed at the other path are not the ones of these addresses
+    const overrides = [{ path: "m/47'/0'/0'/1'" }, {}, {}];
+    assertRefused(wallet, makePsbt([vaultInput('p2wsh', 0, 0, { overrides })]));
   });
 
   it('p2sh: needs the previous transaction, witnessUtxo alone is not enough', () => {

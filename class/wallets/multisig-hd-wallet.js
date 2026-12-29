@@ -1287,13 +1287,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
    * @returns {boolean} TRUE if every input of the PSBT spends an output of this vault
    */
   ownsAllPsbtInputs(psbt) {
-    const vaults = [this];
-    if (this._cosigners.some((cosigner, c) => this._cosignersCustomPaths[c] && bip39.validateMnemonic(cosigner))) {
-      // addCosigner() stores the xpub of a seed at the default path even if the seed has its own path, which is the one
-      // the co-signers use. Without the stored xpubs every key is derived at its own path.
-      vaults.push(Object.assign(new MultisigHDWallet(), this, { _cosignersXpubs: [], _nodes: [] }));
-    }
-    return psbt.inputCount > 0 && psbt.data.inputs.every((_, i) => vaults.some(vault => vault._ownsPsbtInput(psbt, i)));
+    return psbt.inputCount > 0 && psbt.data.inputs.every((_, inputIndex) => this._ownsPsbtInput(psbt, inputIndex));
   }
 
   /**
