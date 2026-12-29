@@ -621,7 +621,7 @@
     "enter_descriptor": "Entrer le descripteur",
     "invalid_multisig_descriptor": "Descripteur multisig non valide",
     "not_part_of_multisig": "Votre portefeuille ne fait pas partie de cette configuration multisig",
-    "psbt_input_not_in_vault": "Cette transaction ne peut pas être signée : il n'a pas pu être confirmé que toutes ses entrées appartiennent à ce coffre.",
+    "psbt_input_not_in_vault": "Cette transaction ne peut pas être signée. Elle dépense peut-être des bitcoins qui ne viennent pas de ce coffre.",
     "calculating_cosigners": "Calculer {m} de {n} cosignataire"
   },
   "is_it_my_address": {
