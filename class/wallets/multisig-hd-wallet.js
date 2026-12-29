@@ -1267,9 +1267,8 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
     const isSame = (a, b) => (a && b ? a.equals(b) : !a && !b);
     const checked = new Set();
     for (const { path } of input.bip32Derivation || []) {
-      // same reading of the path as in cosignPsbt()
-      const [internal, index] = path.split('/').slice(-2).map(Number);
-      const nodeIndex = internal ? 1 : 0;
+      const [nodeIndex, index] = path.split('/').slice(-2).map(Number);
+      if (nodeIndex !== 0 && nodeIndex !== 1) continue;
       if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) continue;
       if (checked.has(`${nodeIndex}/${index}`)) continue;
       checked.add(`${nodeIndex}/${index}`);
@@ -1490,7 +1489,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   canSignThisPsbt(psbt) {
-    // the scripts of this vault contain a pubkey of every cosigner, so any key we hold is good for each of its inputs
+    // we hold a key, and every input belongs to this vault
     return this.howManySignaturesCanWeMake() > 0 && this.ownsAllPsbtInputs(psbt);
   }
 }

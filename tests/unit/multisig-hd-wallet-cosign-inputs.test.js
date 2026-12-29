@@ -215,6 +215,11 @@ describe('MultisigHDWallet co-signs only PSBTs whose inputs all belong to the va
       const withPath = path => ({ ...own, bip32Derivation: own.bip32Derivation.map(d => ({ ...d, path })) });
       for (const path of ['m', "m/0/5'", 'm/0/4', 'm/1/5']) assertRefused(wallet, makePsbt([withPath(path)]));
 
+      // 2 is not the change chain, even if the input spends the change script at that index
+      const change = vaultInput(format, 1, 5);
+      change.bip32Derivation.forEach(d => (d.path = 'm/2/5'));
+      assertRefused(wallet, makePsbt([change]));
+
       assertRefused(wallet, makePsbt([omit(own, 'bip32Derivation')]));
     });
 
