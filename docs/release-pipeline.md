@@ -52,7 +52,7 @@ All implemented in one PR ([#181](https://github.com/DFXswiss/btc-wallet/pull/18
 
 - **`auto-tag.yml`** — push to `develop` → next `vX.Y.Z` tag. Takes `MAJOR.MINOR` from `build.gradle` `releaseVersionName` (the DFX line) and bumps the **patch** from the highest existing tag on that line — **ignoring the inherited BlueWallet `v6.x` tags**. Pushed via **`TAG_DEPLOY_KEY`** so the tag actually triggers the release workflow (a `GITHUB_TOKEN` push would not).
 - Manual **`vX.Y.0`** tag (MAJOR/MINOR) = **production candidate**.
-- **`release.yml`** — on `push: tags: v*`:
+- **`release.yml`** — on `push: tags: v*` (or started by hand on a tag; a manual run on a branch stops in the guard). A release takes far longer than 10 minutes (macOS build + store uploads); it is the named exception to the rule that every workflow run started by a pull request or by a push of a branch ends within 10 minutes, because it publishes a build and is not a check of a pull request.
   - **guard** validates the strict `vX.Y.Z` shape and routes the lane: `PATCH==0` → production candidate (GitHub release, `prerelease: false`); `PATCH>=1` → internal release (`prerelease: true`).
   - both lanes ship to the **test tracks** (TestFlight + Play `internal`); production promotion stays a manual console action.
   - `concurrency: store-release`, `cancel-in-progress: false` — serialises store uploads so back-to-back tags can't race the same slot.
@@ -70,7 +70,7 @@ All implemented in one PR ([#181](https://github.com/DFXswiss/btc-wallet/pull/18
 
 1. **Signing via `fastlane match`** (`sync_code_signing`, type `appstore`) — certs/profiles in a **dedicated private repo** (`DFXswiss/btc-wallet-certificates`); SSH deploy key + `MATCH_PASSWORD`.
 2. Marketing version + build number from the generator.
-3. **`gym`** → signed `.ipa` (Xcode workspace build of the `BlueWallet` prod scheme → `.env.prd`).
+3. **`gym`** → signed `.ipa` (Xcode workspace build of the `BlueWallet` prod scheme), run inside `with_breez_overlay`: `ENVFILE` points to a temporary copy of `.env.prd` with `BREEZ_API_KEY` appended from the CI secret; the copy is removed after the build.
 4. **`upload_to_testflight`** (ASC API key), `skip_waiting_for_build_processing: true`.
 5. **`deliver`** (best-effort) stages listing texts + screenshots; `Deliverfile`: `submit_for_review false`, `automatic_release false` (a human clicks Submit). Best-effort because the first App Store version must be created once manually.
 
@@ -92,7 +92,7 @@ All implemented in one PR ([#181](https://github.com/DFXswiss/btc-wallet/pull/18
 - iOS texts: `ios/fastlane/metadata/<locale>/` (`name`, `subtitle`, `description`, `keywords`, `promotional_text`, `release_notes`, URLs, `copyright`).
 - Android texts: `fastlane/metadata/android/<locale>/` (`title`, `short_description`, `full_description`, `changelogs/default.txt`).
 - Screenshots: committed/versioned in-repo (`ios/fastlane/screenshots/...`, `fastlane/metadata/android/<locale>/images/...`); automated capture deferred.
-- **`store-metadata.yml`** — triggers on `**/fastlane/metadata/**` changes (+ `workflow_dispatch` `ios`/`android`/`both`); runs metadata-only lanes (binary uploads skipped) so listing changes ship without a new build.
+- **`store-metadata.yml`** — started by hand (`workflow_dispatch` `ios`/`android`/`both`) after metadata changes landed on `develop`; a push no longer starts it, because the App Store sync runs on macOS for up to 25 minutes and a push-started run must end within 10 minutes. Runs metadata-only lanes (binary uploads skipped) so listing changes ship without a new build.
 - **`store_metadata`** lane per platform (metadata-only; Android pinned to a non-production track defensively).
 - **`scripts/check-store-metadata.sh`** preflight (gates both the metadata and release workflows): reject unresolved `FIXME-` placeholders; enforce char limits (iOS name/subtitle 30, keywords 100, description 4000; Android title 50, short 80, full 4000; URLs ≤ 255).
 
@@ -111,6 +111,9 @@ All implemented in one PR ([#181](https://github.com/DFXswiss/btc-wallet/pull/18
 | `PLAY_STORE_JSON_BASE64`      | Android  | Play Console service-account JSON (base64)                 |
 | `KEYSTORE_*`                  | Android  | app signing (already present)                              |
 | `TRANSPARENCY_*`              | Android  | code-transparency signing (already present)                |
+| `SENTRY_AUTH_TOKEN`           | both     | unused: the Sentry server is retired, uploads are disabled with `SENTRY_DISABLE_AUTO_UPLOAD` (see `docs/release-pipeline-setup.md`) |
+| `SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT` | both | not secrets; still passed but unused — same doc |
+| `BREEZ_API_KEY`               | both     | Spark Lightning: baked into the binary via an overlay `.env`; missing key fails the build (see setup runbook) |
 
 No secret **values** live in this repo — only names. Provision them in repo/org settings.
 
@@ -147,7 +150,7 @@ No secret **values** live in this repo — only names. Provision them in repo/or
 - [ ] One `release` workflow on `v*` builds **and uploads** iOS (TestFlight) **and** Android (Play `internal`) from a single tag.
 - [ ] iOS listing (texts + screenshots) staged via `deliver` (never auto-submitted).
 - [ ] Android listing (texts + images + screenshots) via `supply`, separate from the binary/changelog upload.
-- [ ] `store-metadata.yml` syncs listing-only changes on demand and on metadata changes.
+- [ ] `store-metadata.yml` syncs listing-only changes on demand.
 - [ ] `check-store-metadata.sh` preflight blocks FIXME placeholders + oversize fields, gating both workflows.
 - [ ] Stale BlueWallet metadata replaced with DFX listings; languages trimmed.
 - [ ] All required secrets documented and provisioned; one-time console prerequisites completed.

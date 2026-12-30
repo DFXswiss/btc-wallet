@@ -20,13 +20,17 @@ export default class RBFBumpFee extends CPFP {
   static contextType = BlueStorageContext;
 
   async componentDidMount() {
-    console.log('transactions/RBFBumpFee - componentDidMount');
     this.setState({
       isLoading: true,
       newFeeRate: '',
       nonReplaceable: false,
     });
-    await this.checkPossibilityOfRBFBumpFee();
+    try {
+      await this.checkPossibilityOfRBFBumpFee();
+    } catch (_) {
+      // if anything goes wrong we just show "this is not bumpable" message
+      this.setState({ nonReplaceable: true, isLoading: false });
+    }
   }
 
   async checkPossibilityOfRBFBumpFee() {

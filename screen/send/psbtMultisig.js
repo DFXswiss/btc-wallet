@@ -1,10 +1,10 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 import { Icon } from 'react-native-elements';
 import { useNavigation, useRoute, useTheme } from '@react-navigation/native';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 
-import { BlueButton, BlueCard, BlueSpacing10, BlueSpacing40, BlueText, SafeBlueArea } from '../../BlueComponents';
+import { BlueButton, BlueSpacing10, BlueSpacing40, BlueText, SafeBlueArea } from '../../BlueComponents';
 import navigationStyle from '../../components/navigationStyle';
 import loc, { formatBalanceWithoutSuffix } from '../../loc';
 import { BitcoinUnit } from '../../models/bitcoinUnits';
@@ -13,35 +13,35 @@ import alert from '../../components/Alert';
 import Biometric from '../../class/biometrics';
 import { majorTomToGroundControl } from '../../blue_modules/notifications';
 import { DynamicQRCode } from '../../components/DynamicQRCode';
+import { summarizeMultisigPsbt } from '../../helpers/summarizeMultisigPsbt';
 const bitcoin = require('bitcoinjs-lib');
-const BigNumber = require('bignumber.js');
+const { extractSimpleSignatureFromPsbt, consumeBip322PendingSession } = require('../../class/bip322');
 const currency = require('../../blue_modules/currency');
 const BlueElectrum = require('../../blue_modules/BlueElectrum');
 
-const shortenAddress = addr => {
-  return addr.substr(0, Math.floor(addr.length / 2) - 1) + '\n' + addr.substr(Math.floor(addr.length / 2) - 1, addr.length);
-};
-
 const PsbtMultisig = () => {
   const { wallets, fetchAndSaveWalletTransactions } = useContext(BlueStorageContext);
-  const { navigate, setParams } = useNavigation();
+  const navigation = useNavigation();
+  const { navigate, setParams } = navigation;
   const { colors } = useTheme();
   const [flatListHeight, setFlatListHeight] = useState(0);
-  const { walletID, psbtBase64, receivedPSBTBase64, launchedBy } = useRoute().params;
-  const [hasSigned, setHasSigned] = useState(isTxSigned);
-  const [isSignign, setIsSigning] = useState(false);
-  const [isBroadcasting, setIsBroadcasting] = useState(false);
-  const [isBiometricUseCapableAndEnabled, setIsBiometricUseCapableAndEnabled] = useState(false);
+  // bip322SessionId is set only by the BIP-322 co-signing hand-off in contexts/wallet.context.tsx, which no
+  // reachable code triggers yet. Without it the screen is the plain multisig send flow, unchanged.
+  const { walletID, psbtBase64, receivedPSBTBase64, launchedBy, bip322SessionId } = useRoute().params;
+  const isBip322 = Boolean(bip322SessionId);
   /** @type MultisigHDWallet */
   const wallet = wallets.find(w => w.getID() === walletID);
   const [psbt, setPsbt] = useState(bitcoin.Psbt.fromBase64(psbtBase64));
+  const [hasSigned, setHasSigned] = useState(Boolean(psbt && wallet.hasCosignerSignedPSBT(psbt)));
+  const [isSignign, setIsSigning] = useState(false);
+  const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const isBroadcastingRef = useRef(false);
+  const [isBiometricUseCapableAndEnabled, setIsBiometricUseCapableAndEnabled] = useState(false);
+  const bip322LeaveAllowedRef = useRef(false);
   const data = new Array(wallet.getM());
   const stylesHook = StyleSheet.create({
     root: {
       backgroundColor: colors.elevated,
-    },
-    whitespace: {
-      color: colors.elevated,
     },
     textBtc: {
       color: colors.buttonAlternativeTextColor,
@@ -69,23 +69,8 @@ const PsbtMultisig = () => {
     },
   });
 
-  let destination = [];
-  let totalSat = 0;
-  const targets = [];
-  for (const output of psbt.txOutputs) {
-    if (output.address && !wallet.weOwnAddress(output.address)) {
-      totalSat += output.value;
-      destination.push(output.address);
-      targets.push({ address: output.address, value: output.value });
-    }
-  }
-  destination = shortenAddress(destination.join(', '));
-  const totalBtc = new BigNumber(totalSat).dividedBy(100000000).toNumber();
-  const totalFiat = currency.satoshiToLocalCurrency(totalSat);
-
-  const getFee = () => {
-    return wallet.calculateFeeFromPsbt(psbt);
-  };
+  // A BIP-322 PSBT moves no coins, so it has no amounts to show.
+  const summary = isBip322 ? undefined : summarizeMultisigPsbt(psbt, wallet);
 
   const _renderItem = el => {
     if (el.index >= howManySignaturesWeHave) return _renderItemUnsigned(el);
@@ -136,6 +121,39 @@ const PsbtMultisig = () => {
     Biometric.isBiometricUseCapableAndEnabled().then(setIsBiometricUseCapableAndEnabled);
   }, []);
 
+  useEffect(() => {
+    if (!isBip322) return undefined;
+    navigation.setOptions({ title: loc.multisig.bip322_login_header });
+    const unsubscribe = navigation.addListener('beforeRemove', e => {
+      if (bip322LeaveAllowedRef.current) return;
+      e.preventDefault();
+      Alert.alert(
+        loc.multisig.bip322_cancel_title,
+        loc.multisig.bip322_cancel_message,
+        [
+          { text: loc.multisig.bip322_cancel_stay, style: 'cancel', onPress: () => {} },
+          {
+            text: loc.multisig.bip322_cancel_confirm,
+            style: 'destructive',
+            onPress: () => {
+              // The dispatched removal fires beforeRemove again; let it pass instead of asking a second time.
+              bip322LeaveAllowedRef.current = true;
+              navigation.dispatch(e.data.action);
+            },
+          },
+        ],
+        { cancelable: false },
+      );
+    });
+    return () => {
+      unsubscribe();
+      // Leaving the screen without a signature rejects the pending request; a resolved one is gone already.
+      const session = consumeBip322PendingSession(bip322SessionId);
+      if (session) session.reject(new Error('User cancelled BIP-322 signing'));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBip322]);
+
   const _combinePSBT = () => {
     try {
       const receivedPSBT = bitcoin.Psbt.fromBase64(receivedPSBTBase64);
@@ -149,10 +167,16 @@ const PsbtMultisig = () => {
   const onSign = async () => {
     try {
       setIsSigning(true);
-      setHasSigned(true);
       await new Promise(resolve => setTimeout(resolve, 100));
       wallet.cosignPsbt(psbt);
-    } catch (_) {}
+      setHasSigned(true);
+    } catch (error) {
+      if (error.code === 'PSBT_INPUT_NOT_IN_VAULT') {
+        alert(loc.multisig.psbt_input_not_in_vault);
+      } else {
+        setHasSigned(true);
+      }
+    }
     setIsSigning(false);
   };
 
@@ -162,7 +186,7 @@ const PsbtMultisig = () => {
 
     if (isBiometricUseCapableAndEnabled) {
       if (!(await Biometric.unlockWithBiometrics())) {
-        return;
+        return false;
       }
     }
 
@@ -174,41 +198,71 @@ const PsbtMultisig = () => {
     return result;
   };
 
-  const send = async (tx, fee) => {
-    await broadcast(tx);
+  const send = async tx => {
+    const didBroadcast = await broadcast(tx);
+    if (!didBroadcast) {
+      return;
+    }
     const txid = bitcoin.Transaction.fromHex(tx).getId();
     majorTomToGroundControl([], [], [txid]);
     ReactNativeHapticFeedback.trigger('notificationSuccess', { ignoreAndroidSystemSettings: false });
-    const amount = formatBalanceWithoutSuffix(totalSat, BitcoinUnit.BTC, false);
+    const amount = formatBalanceWithoutSuffix(summary.sent, BitcoinUnit.BTC, false);
     navigate('Success', {
-      fee: Number(fee),
+      fee: summary.fee, // the success screen shows no fee when it is undefined
       amount,
     });
     await new Promise(resolve => setTimeout(resolve, 3000)); // sleep to make sure network propagates
     fetchAndSaveWalletTransactions(walletID);
   };
 
-  const onConfirm = () => {
+  const onConfirm = async () => {
+    if (isBroadcastingRef.current) return;
+    isBroadcastingRef.current = true;
     setIsBroadcasting(true);
-    try {
-      psbt.finalizeAllInputs();
-    } catch (_) {} // ignore if it is already finalized
-
-    if (launchedBy) {
-      // we must navigate back to the screen who requested psbt (instead of broadcasting it ourselves)
-      // most likely for LN channel opening
-      navigate(launchedBy, { psbt });
+    if (isBip322) {
+      // BIP-322 mode: hand the simple signature to the pending request, never broadcast. The ref stays set
+      // after success, so a second tap cannot resolve twice while the screen closes.
+      try {
+        const signature = extractSimpleSignatureFromPsbt(psbt);
+        const session = consumeBip322PendingSession(bip322SessionId);
+        if (session) session.resolve(signature);
+        bip322LeaveAllowedRef.current = true;
+        setIsBroadcasting(false);
+        navigation.goBack();
+      } catch (error) {
+        isBroadcastingRef.current = false;
+        setIsBroadcasting(false);
+        alert(error);
+      }
       return;
     }
 
     try {
+      try {
+        psbt.finalizeAllInputs();
+      } catch (_) {
+        // it stops at an input that is already finalized, so finalize the remaining ones
+        for (let i = 0; i < psbt.inputCount; i++) {
+          try {
+            psbt.finalizeInput(i);
+          } catch (e) {} // ignore if it is already finalized
+        }
+      }
+
+      if (launchedBy) {
+        // we must navigate back to the screen who requested psbt (instead of broadcasting it ourselves)
+        // most likely for LN channel opening
+        navigate(launchedBy, { psbt });
+        return;
+      }
+
       const tx = psbt.extractTransaction().toHex();
-      const fee = new BigNumber(getFee()).dividedBy(100000000).toNumber();
-      send(tx, fee);
-      setIsBroadcasting(false);
+      await send(tx);
     } catch (error) {
-      setIsBroadcasting(false);
       alert(error);
+    } finally {
+      isBroadcastingRef.current = false;
+      setIsBroadcasting(false);
     }
   };
 
@@ -217,56 +271,52 @@ const PsbtMultisig = () => {
     return howManySignaturesWeHave >= wallet.getM();
   };
 
-  const destinationAddress = () => {
-    // eslint-disable-next-line prefer-const
-    let destinationAddressView = [];
-    const whitespace = '_';
-    const destinations = Object.entries(destination.split(','));
-    for (const [index, address] of destinations) {
-      if (index > 1) {
-        destinationAddressView.push(
-          <View style={styles.destinationTextContainer} key={`end-${index}`}>
-            <Text numberOfLines={0} style={[styles.textDestinationFirstFour, stylesHook.textFiat]}>
-              and {destinations.length - 2} more...
-            </Text>
-          </View>,
-        );
-        break;
-      } else {
-        const currentAddress = address;
-        const firstFour = currentAddress.substring(0, 5);
-        const lastFour = currentAddress.substring(currentAddress.length - 5, currentAddress.length);
-        const middle = currentAddress.split(firstFour)[1].split(lastFour)[0];
-        destinationAddressView.push(
-          <View style={styles.destinationTextContainer} key={`${currentAddress}-${index}`}>
-            <Text style={styles.textAlignCenter}>
-              <Text numberOfLines={2} style={[styles.textDestinationFirstFour, stylesHook.textBtc]}>
-                {firstFour}
-                <Text style={stylesHook.whitespace}>{whitespace}</Text>
-                <Text style={[styles.textDestination, stylesHook.textFiat]}>{middle}</Text>
-                <Text style={stylesHook.whitespace}>{whitespace}</Text>
-                <Text style={[styles.textDestinationFirstFour, stylesHook.textBtc]}>{lastFour}</Text>
-              </Text>
-            </Text>
-          </View>,
-        );
-      }
-    }
-    return destinationAddressView;
-  };
+  const renderRecipient = ({ address, value }, index) => (
+    <View style={styles.recipient} key={index} testID="PsbtMultisigRecipient">
+      {address ? (
+        <Text style={[styles.recipientText, stylesHook.textFiat]}>
+          <Text style={stylesHook.textBtc}>{address.slice(0, 5)}</Text>
+          {address.slice(5, -5)}
+          <Text style={stylesHook.textBtc}>{address.slice(-5)}</Text>
+        </Text>
+      ) : (
+        <Text style={[styles.recipientText, stylesHook.textBtc]}>{loc.multisig.unknown_recipient}</Text>
+      )}
+      {/* the amount of a single recipient is the total above */}
+      {summary.recipients.length > 1 && (
+        <Text style={[styles.recipientText, stylesHook.textBtc]}>
+          {currency.satoshiToBTC(value)} {BitcoinUnit.BTC}
+        </Text>
+      )}
+    </View>
+  );
 
-  const header = (
+  const header = isBip322 ? (
+    <View style={stylesHook.root}>
+      <View style={styles.bip322IconWrapper}>
+        <View style={[styles.bip322IconCircle, { backgroundColor: colors.msSuccessBG }]}>
+          <Icon name="vpn-key" type="material" color={colors.msSuccessCheck} size={32} />
+        </View>
+      </View>
+      <View style={styles.containerText}>
+        <BlueText style={[styles.bip322Title, stylesHook.textBtc]}>{loc.multisig.bip322_login_title}</BlueText>
+      </View>
+      <View style={styles.containerText}>
+        <BlueText style={[styles.bip322Subtitle, stylesHook.textFiat]}>{loc.multisig.bip322_login_subtitle}</BlueText>
+      </View>
+    </View>
+  ) : (
     <View style={stylesHook.root}>
       <View style={styles.containerText}>
-        <BlueText style={[styles.textBtc, stylesHook.textBtc]}>{totalBtc}</BlueText>
+        <BlueText style={[styles.textBtc, stylesHook.textBtc]}>{currency.satoshiToBTC(summary.sent)}</BlueText>
         <View style={styles.textBtcUnit}>
           <BlueText style={[styles.textBtcUnitValue, stylesHook.textBtcUnitValue]}> {BitcoinUnit.BTC}</BlueText>
         </View>
       </View>
       <View style={styles.containerText}>
-        <BlueText style={[styles.textFiat, stylesHook.textFiat]}>{totalFiat}</BlueText>
+        <BlueText style={[styles.textFiat, stylesHook.textFiat]}>{currency.satoshiToLocalCurrency(summary.sent)}</BlueText>
       </View>
-      <View>{destinationAddress()}</View>
+      {summary.recipients.map(renderRecipient)}
     </View>
   );
 
@@ -276,6 +326,7 @@ const PsbtMultisig = () => {
 
   const isTxSigned = useMemo(() => psbt && wallet.hasCosignerSignedPSBT(psbt), [isSignign, hasSigned, psbt]);
   const canSignThisPsbt = useMemo(() => psbt && wallet.canSignThisPsbt(psbt), [psbt]);
+  const ownsAllPsbtInputs = canSignThisPsbt || wallet.ownsAllPsbtInputs(psbt);
 
   return (
     <SafeBlueArea style={stylesHook.root}>
@@ -285,29 +336,45 @@ const PsbtMultisig = () => {
             <View style={[styles.msleft, { height: flatListHeight - 120 }]} />
           </View>
           <View style={styles.msright}>
-            <BlueCard>
+            <View style={styles.listContainer}>
               <FlatList
+                style={styles.list}
                 data={data}
                 onLayout={onLayout}
                 renderItem={_renderItem}
                 keyExtractor={(_item, index) => `${index}`}
                 ListHeaderComponent={header}
               />
-            </BlueCard>
+            </View>
           </View>
         </View>
-        <View style={styles.bottomWrapper}>
-          <View style={styles.bottomFeesWrapper}>
-            <BlueText style={[styles.feeFiatText, stylesHook.feeFiatText]}>
-              {loc.formatString(loc.multisig.fee, { number: currency.satoshiToLocalCurrency(getFee()) })} -{' '}
-            </BlueText>
-            <BlueText>{loc.formatString(loc.multisig.fee_btc, { number: currency.satoshiToBTC(getFee()) })}</BlueText>
+        {!isBip322 && (
+          <View style={styles.bottomWrapper}>
+            <View style={styles.bottomFeesWrapper} testID="PsbtMultisigFee">
+              {summary.fee === undefined ? (
+                <BlueText style={stylesHook.feeFiatText}>{loc.multisig.fee_unknown}</BlueText>
+              ) : (
+                <>
+                  <BlueText style={stylesHook.feeFiatText}>
+                    {loc.formatString(loc.multisig.fee, { number: currency.satoshiToLocalCurrency(summary.fee) })} -{' '}
+                  </BlueText>
+                  <BlueText>{loc.formatString(loc.multisig.fee_btc, { number: currency.satoshiToBTC(summary.fee) })}</BlueText>
+                </>
+              )}
+            </View>
           </View>
-        </View>
+        )}
       </View>
+      {canSignThisPsbt && (
+        <Text testID="PsbtMultisigHex" style={styles.hidden}>
+          {psbt.toHex()}
+        </Text>
+      )}
       {!canSignThisPsbt ? (
         <View style={styles.marginNotPartOfMultisig}>
-          <BlueText style={styles.marginNotPartOfMultisigText}>{loc.multisig.not_part_of_multisig}</BlueText>
+          <BlueText style={styles.marginNotPartOfMultisigText}>
+            {ownsAllPsbtInputs ? loc.multisig.not_part_of_multisig : loc.multisig.psbt_input_not_in_vault}
+          </BlueText>
         </View>
       ) : isTxSigned ? (
         <>
@@ -318,7 +385,7 @@ const PsbtMultisig = () => {
       ) : (
         <View style={styles.marginConfirmButton}>
           <BlueButton
-            disabled={hasSigned || isConfirmEnabled()}
+            disabled={isSignign || hasSigned || isConfirmEnabled()}
             title="Sign"
             isLoading={isSignign}
             onPress={onSign}
@@ -327,8 +394,8 @@ const PsbtMultisig = () => {
           <BlueSpacing10 />
           <BlueButton
             disabled={!isConfirmEnabled()}
-            loading={isBroadcasting}
-            title={loc.send.confirm_sendNow}
+            isLoading={isBroadcasting}
+            title={isBip322 ? loc.multisig.confirm : loc.send.confirm_sendNow}
             onPress={onConfirm}
             testID="PsbtMultisigConfirmButton"
           />
@@ -339,6 +406,11 @@ const PsbtMultisig = () => {
 };
 
 const styles = StyleSheet.create({
+  // Holds the current PSBT for end-to-end tests; not shown.
+  hidden: {
+    width: 0,
+    height: 0,
+  },
   mstopcontainer: {
     flex: 1,
     flexDirection: 'row',
@@ -367,12 +439,44 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
   },
-  destinationTextContainer: {
-    flexDirection: 'row',
-    marginBottom: 4,
-    paddingHorizontal: 60,
-    fontSize: 14,
+  bip322IconWrapper: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  bip322IconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     justifyContent: 'center',
+    alignItems: 'center',
+  },
+  bip322Title: {
+    fontWeight: 'bold',
+    fontSize: 24,
+    textAlign: 'center',
+  },
+  bip322Subtitle: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 22,
+    paddingHorizontal: 24,
+  },
+  // Bounded by the space above the fee, so that a long list scrolls instead of running into the buttons.
+  listContainer: {
+    flex: 1,
+    padding: 20,
+  },
+  list: {
+    flexGrow: 0,
+  },
+  recipient: {
+    paddingHorizontal: 60,
+    paddingBottom: 12,
+  },
+  recipientText: {
+    fontSize: 14,
+    textAlign: 'center',
   },
   textFiat: {
     fontSize: 16,
@@ -382,18 +486,6 @@ const styles = StyleSheet.create({
   textBtc: {
     fontWeight: 'bold',
     fontSize: 30,
-  },
-  textAlignCenter: {
-    textAlign: 'center',
-  },
-  textDestinationFirstFour: {
-    fontSize: 14,
-  },
-  textDestination: {
-    paddingTop: 10,
-    paddingBottom: 40,
-    fontSize: 14,
-    flexWrap: 'wrap',
   },
   vaultKeyText: { fontSize: 18, fontWeight: 'bold' },
   vaultKeyTextWrapper: { justifyContent: 'center', alignItems: 'center', paddingLeft: 16 },

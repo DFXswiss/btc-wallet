@@ -49,6 +49,26 @@ Used by `upload_to_testflight`, `deliver`, and `match`.
 These already exist (used by `build-release-apk.yml`). The new pipeline reuses them — nothing to do.
 (For reference, the `*_HEX` ones are `xxd -plain keystore.jks`.)
 
+### Crash reporting (Sentry)
+The Sentry server is retired. The release workflows set `SENTRY_DISABLE_AUTO_UPLOAD=true`,
+so no build uploads debug symbols or source maps any more. The variables below are
+still passed, and the guards in `scripts/build-release-apk.sh` and `ios/fastlane/Fastfile`
+still check that they are set, but nothing uses them.
+| Secret / value | What it is |
+| --- | --- |
+| `SENTRY_AUTH_TOKEN` (secret) | Former auth token for `sentry-cli` uploads; unused. |
+| `SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT` (plain values, not secrets) | Former upload target, plain `env:` values in the workflows; unused. |
+
+### Spark Lightning (Breez)
+Used by both platforms' Release-configuration builds (`release.yml` iOS + Android,
+`deploy-develop.yml`, `build-release-apk.yml`). The key is written into a generated
+overlay `.env` (never a tracked `.env` file) and baked into the binary via
+`react-native-config`. A missing/empty value fails the build intentionally — see
+the guards in `scripts/build-release-apk.sh` and `ios/fastlane/Fastfile`.
+| Secret | What it is | Where to get it |
+| --- | --- | --- |
+| `BREEZ_API_KEY` (secret) | Breez SDK API key so Spark Lightning can start. | Request from Breez (`https://breez.technology/contact/apikey` or the request form); the key is emailed. Store only as this secret — do not commit it to tracked `.env` files. |
+
 ### Optional variable
 | Name | When needed | Where |
 | --- | --- | --- |
