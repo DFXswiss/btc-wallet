@@ -92,14 +92,14 @@ On-chain send: choosing a destination, composing amount and fee, confirming and 
 
 **Options.** "Sign" cosigns with local keys. "Send now" once signature count ≥ M (biometric gate, double-tap guard). After this wallet has signed, a partially signed PSBT is shown as an animated QR for the next cosigner. PsbtMultisigQRCode offers animated PSBT QR, "Scan or import file" (action sheet on Mac desktop) and "Share" (`.psbt` export).
 
-**Behavior.** PsbtMultisig title is "Send". Shows total sent to non-own outputs (BTC and fiat), up to two destinations plus hardcoded "and N more...", and fee. One "Vault Key N" row per required signature with a check once signed. If the wallet holds no key for the PSBT: "Your wallet is not part of this multisig setup". PsbtMultisigQRCode rejects scanned hex with "Failed to import. Please make sure that the provided data is valid." PsbtMultisigQRCode has no navigator caller in the codebase and is unreachable; co-signing in practice uses PsbtMultisig and its inline QR.
+**Behavior.** PsbtMultisig title is "Send". Shows total sent to non-own outputs (BTC and fiat), up to two destinations plus hardcoded "and N more...", and fee. One "Vault Key N" row per required signature with a check once signed. Only a PSBT whose inputs all belong to the vault is co-signed; otherwise nothing is signed and the screen says "This transaction can't be signed. It may spend bitcoin from outside this vault." If the wallet holds no key for the PSBT: "Your wallet is not part of this multisig setup". PsbtMultisigQRCode rejects scanned hex with "Failed to import. Please make sure that the provided data is valid." PsbtMultisigQRCode has no navigator caller in the codebase and is unreachable; co-signing in practice uses PsbtMultisig and its inline QR.
 
 **Not supported.** Reaching PsbtMultisigQRCode as a navigable screen in this build.
 
 **Depends on.** Multisig HD wallet cosign/finalize; Electrum broadcast; biometrics; BC-UR / QR export.
 
 **Known issues.** None recorded.
-**Tests.** tests/unit/psbtMultisig.test.js, tests/unit/send-psbtMultisig-branches.test.js, tests/unit/cosign.test.js, tests/unit/multisig-hd-wallet.test.js, tests/unit/multisig-hd-wallet-guard.test.js, tests/integration/multisig-hd-wallet.test.js, tests/e2e/multisig.spec.js (Detox: the vault signs its share of a PSBT another cosigner signed, completing the 2-of-3 quorum).
+**Tests.** tests/unit/psbtMultisig.test.js, tests/unit/send-psbtMultisig-branches.test.js, tests/unit/cosign.test.js, tests/unit/multisig-hd-wallet.test.js, tests/unit/multisig-hd-wallet-guard.test.js, tests/unit/multisig-hd-wallet-cosign-inputs.test.js, tests/integration/multisig-hd-wallet.test.js, tests/e2e/multisig.spec.js (Detox: the vault signs its share of a PSBT another cosigner signed, completing the 2-of-3 quorum).
 **Source.** screen/send/psbtMultisig.js, screen/send/psbtMultisigQRCode.js, screen/send/details.js, screen/wallets/home.js, screen/wallets/asset.js, class/wallets/multisig-hd-wallet.js
 
 ## S-06 QR scanner

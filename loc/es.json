@@ -593,6 +593,7 @@
     "enter_descriptor": "Introducir descriptor",
     "invalid_multisig_descriptor": "Descriptor multisig inválido",
     "not_part_of_multisig": "Su monedero no forma parte de esta configuración multisig",
+    "psbt_input_not_in_vault": "Esta transacción no se puede firmar. Es posible que gaste bitcoin de fuera de esta Vault.",
     "calculating_cosigners": "Calculando {m} de {n} cosignatarios"
   },
   "is_it_my_address": {
