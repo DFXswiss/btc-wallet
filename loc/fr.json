@@ -559,6 +559,8 @@
     "required_keys_out_of_total": "Clés requises par rapport au total",
     "fee": "Frais: {number}",
     "fee_btc": "{number} BTC",
+    "fee_unknown": "Frais: inconnus",
+    "unknown_recipient": "Destinataire inconnu",
     "confirm": "Confirmer",
     "header": "Envoyer",
     "share": "Partager",

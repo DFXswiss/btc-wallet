@@ -62,7 +62,10 @@ jest.mock('../../class/bip322', () => {
 });
 jest.mock('bitcoinjs-lib', () => ({
   Psbt: { fromBase64: (...args) => mockFromBase64(...args) },
-  Transaction: { fromHex: jest.fn(() => ({ getId: () => 'txid' })) },
+  Transaction: {
+    fromHex: jest.fn(() => ({ getId: () => 'txid' })),
+    fromBuffer: () => ({ getHash: () => Buffer.alloc(32, 1), outs: [{ value: 2234 }] }),
+  },
 }));
 
 const PsbtMultisig = require('../../screen/send/psbtMultisig').default;
@@ -85,6 +88,8 @@ const makeBip322Psbt = () => ({
   toHex: jest.fn(() => 'psbt-hex'),
 });
 const makeSendPsbt = () => ({
+  txInputs: [{ hash: Buffer.alloc(32, 1), index: 0 }],
+  data: { inputs: [{ nonWitnessUtxo: Buffer.alloc(0) }] },
   txOutputs: [{ address: 'bc1qexternal0000000000000000000000000000000', value: 1000 }],
   combine: jest.fn(),
   finalizeAllInputs: jest.fn(),
@@ -122,7 +127,6 @@ beforeEach(() => {
     weOwnAddress: jest.fn(() => false),
     hasCosignerSignedPSBT: jest.fn(() => false),
     canSignThisPsbt: jest.fn(() => true),
-    calculateFeeFromPsbt: jest.fn(() => 1234),
     calculateHowManySignaturesWeHaveFromPsbt: jest.fn(() => 2),
     cosignPsbt: jest.fn(),
     broadcastTx: jest.fn(() => Promise.resolve(true)),
@@ -145,7 +149,7 @@ describe('PsbtMultisig without bip322SessionId (send flow as on develop)', () =>
     expect(mockAddListener).not.toHaveBeenCalled();
     expect(confirmButtonProps(screen).title).toBe(loc.send.confirm_sendNow);
     expect(screen.queryByText(loc.multisig.bip322_login_title)).toBeNull();
-    expect(wallet.calculateFeeFromPsbt).toHaveBeenCalled();
+    expect(screen.getByTestId('PsbtMultisigFee')).toHaveTextContent('Fee: $1234 - 0.00001234 BTC');
 
     screen.unmount();
     expect(mockUnsubscribe).not.toHaveBeenCalled();
@@ -210,7 +214,8 @@ describe('PsbtMultisig with bip322SessionId (BIP-322 co-signing)', () => {
 
     expect(screen.getByText(loc.multisig.bip322_login_title)).toBeTruthy();
     expect(confirmButtonProps(screen).title).toBe(loc.multisig.confirm);
-    expect(wallet.calculateFeeFromPsbt).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('PsbtMultisigFee')).toBeNull();
+    expect(screen.queryByTestId('PsbtMultisigRecipient')).toBeNull();
     expect(mockSetOptions).toHaveBeenCalledWith({ title: loc.multisig.bip322_login_header });
     screen.unmount();
   });

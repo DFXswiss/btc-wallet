@@ -14,6 +14,8 @@ const mockTransactionFromHex = jest.fn(() => ({ getId: () => 'txid' }));
 const mockRouteParams = { walletID: 'multisig-wallet', psbtBase64: 'initial' };
 
 const makePsbt = () => ({
+  txInputs: [{ hash: Buffer.alloc(32, 1), index: 0 }],
+  data: { inputs: [{ nonWitnessUtxo: Buffer.alloc(0) }] },
   txOutputs: [
     { address: 'bc1qexternal0000000000000000000000000000000', value: 1000 },
     { address: 'bc1qowned00000000000000000000000000000000', value: 2000 },
@@ -59,7 +61,10 @@ jest.mock('../../blue_modules/currency', () => ({
 jest.mock('react-native-haptic-feedback', () => ({ trigger: mockHaptic }));
 jest.mock('bitcoinjs-lib', () => ({
   Psbt: { fromBase64: mockFromBase64 },
-  Transaction: { fromHex: mockTransactionFromHex },
+  Transaction: {
+    fromHex: mockTransactionFromHex,
+    fromBuffer: () => ({ getHash: () => Buffer.alloc(32, 1), outs: [{ value: 11234 }] }),
+  },
 }));
 
 const PsbtMultisig = require('../../screen/send/psbtMultisig').default;
@@ -99,7 +104,6 @@ beforeEach(() => {
     hasCosignerSignedPSBT: jest.fn(() => false),
     canSignThisPsbt: jest.fn(() => true),
     ownsAllPsbtInputs: jest.fn(() => true),
-    calculateFeeFromPsbt: jest.fn(() => 1234),
     calculateHowManySignaturesWeHaveFromPsbt: jest.fn(() => 0),
     cosignPsbt: jest.fn(),
     broadcastTx: jest.fn(() => Promise.resolve(true)),
@@ -130,7 +134,7 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(screen.getAllByTestId('ItemSigned')).toHaveLength(1);
     expect(screen.getAllByTestId('ItemUnsigned')).toHaveLength(1);
     fireEvent(screen.UNSAFE_getByType(FlatList), 'layout', { nativeEvent: { layout: { height: 240 } } });
-    expect(wallet.calculateFeeFromPsbt).toHaveBeenCalled();
+    expect(screen.getByTestId('PsbtMultisigFee')).toHaveTextContent('Fee: $1234 - 0.00001234 BTC');
     await waitFor(() => expect(Biometric.isBiometricUseCapableAndEnabled).toHaveBeenCalled());
   });
 
@@ -224,7 +228,7 @@ describe('PsbtMultisig user-visible branches', () => {
     });
     fireEvent.press(screen.getByTestId('PsbtMultisigConfirmButton'));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: '0.00008' }));
     expect(wallet.broadcastTx).toHaveBeenCalledWith('txhex');
     expect(mockNotification).toHaveBeenCalledWith([], [], ['txid']);
     await act(async () => {
@@ -253,7 +257,7 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockAlert).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId('PsbtMultisigConfirmButton'));
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: '0.00008' }));
     await act(async () => {
       jest.runAllTimers();
       await Promise.resolve();
@@ -274,7 +278,7 @@ describe('PsbtMultisig user-visible branches', () => {
     });
     fireEvent.press(screen.getByTestId('PsbtMultisigConfirmButton'));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: '0.00008' }));
     expect(Biometric.unlockWithBiometrics).toHaveBeenCalled();
     expect(wallet.broadcastTx).toHaveBeenCalledWith('txhex');
     await act(async () => {
@@ -299,7 +303,7 @@ describe('PsbtMultisig user-visible branches', () => {
 
     wallet.broadcastTx.mockResolvedValue(true);
     fireEvent.press(screen.getByTestId('PsbtMultisigConfirmButton'));
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: '0.00008' }));
     expect(wallet.broadcastTx).toHaveBeenCalledTimes(2);
     await act(async () => {
       jest.runAllTimers();
@@ -343,7 +347,7 @@ describe('PsbtMultisig user-visible branches', () => {
       resolveBroadcast(true);
       for (let i = 0; i < 10; i++) await Promise.resolve();
     });
-    expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) });
+    expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: '0.00008' });
     await act(async () => {
       jest.runAllTimers();
       for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -376,7 +380,7 @@ describe('PsbtMultisig user-visible branches', () => {
       resolveBroadcast(true);
       for (let i = 0; i < 10; i++) await Promise.resolve();
     });
-    expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: expect.any(String) });
+    expect(mockNavigate).toHaveBeenCalledWith('Success', { fee: 1234, amount: '0.00008' });
     await act(async () => {
       jest.runAllTimers();
       for (let i = 0; i < 10; i++) await Promise.resolve();

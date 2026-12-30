@@ -559,6 +559,8 @@
     "required_keys_out_of_total": "Erforderliche Schlüssel aus dem Total",
     "fee": "Gebühr: {number}",
     "fee_btc": "{number} BTC",
+    "fee_unknown": "Gebühr: unbekannt",
+    "unknown_recipient": "Unbekannter Empfänger",
     "confirm": "Bestätigen",
     "bip322_login_title": "Login-Anfrage signieren",
     "bip322_login_subtitle": "Diesen Multisig-Tresor für DFX-Dienste autorisieren",

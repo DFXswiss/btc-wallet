@@ -517,6 +517,8 @@
     "required_keys_out_of_total": "Required keys out of the total",
     "fee": "Fee: {number}",
     "fee_btc": "{number} BTC",
+    "fee_unknown": "Fee: unknown",
+    "unknown_recipient": "Unknown recipient",
     "confirm": "Confirm",
     "bip322_login_title": "Sign Login Challenge",
     "bip322_login_subtitle": "Authorize this multisig wallet to access DFX services",
