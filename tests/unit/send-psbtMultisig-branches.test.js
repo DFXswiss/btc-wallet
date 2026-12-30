@@ -103,6 +103,7 @@ beforeEach(() => {
     weOwnAddress: jest.fn(address => address.includes('owned')),
     hasCosignerSignedPSBT: jest.fn(() => false),
     canSignThisPsbt: jest.fn(() => true),
+    ownsAllPsbtInputs: jest.fn(() => true),
     calculateHowManySignaturesWeHaveFromPsbt: jest.fn(() => 0),
     cosignPsbt: jest.fn(),
     broadcastTx: jest.fn(() => Promise.resolve(true)),
@@ -184,6 +185,26 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(wallet.cosignPsbt).toHaveBeenCalled();
     expect(signButtonLoading()).toBe(false);
     expect(screen.getByTestId('PsbtMultisigSignButton')).toBeDisabled();
+  });
+
+  it('tells the user when the vault refuses to sign and does not show the signed state', async () => {
+    wallet.cosignPsbt.mockImplementation(() => {
+      throw Object.assign(new Error('refused'), { code: 'PSBT_INPUT_NOT_IN_VAULT' });
+    });
+    const screen = renderPsbt();
+    fireEvent.press(screen.getByTestId('PsbtMultisigSignButton'));
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+      await Promise.resolve();
+    });
+
+    expect(mockAlert).toHaveBeenCalledTimes(1);
+    expect(mockAlert).toHaveBeenCalledWith(loc.multisig.psbt_input_not_in_vault);
+    expect(loc.multisig.psbt_input_not_in_vault).toEqual(expect.any(String));
+    expect(screen.getByTestId('PsbtMultisigSignButton')).not.toBeDisabled();
+    expect(screen.getByTestId('PsbtMultisigConfirmButton')).toBeDisabled();
+    expect(screen.queryByTestId('ItemSigned')).toBeNull();
+    expect(screen.queryByText('dynamic-qr-code')).toBeNull();
   });
 
   it('returns a launched PSBT to its requesting screen instead of broadcasting', async () => {
@@ -371,6 +392,23 @@ describe('PsbtMultisig user-visible branches', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('finalizes the remaining inputs on confirmation when the first one is already finalized', async () => {
+    mockRouteParams.launchedBy = 'CreateChannel';
+    wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2);
+    const finalized = [0];
+    activePsbt.inputCount = 3;
+    activePsbt.finalizeInput = jest.fn(index => {
+      if (finalized.includes(index)) throw new Error('No script found');
+      finalized.push(index);
+    });
+    activePsbt.finalizeAllInputs.mockImplementation(() => [0, 1, 2].forEach(activePsbt.finalizeInput));
+    const screen = renderPsbt();
+    fireEvent.press(screen.getByTestId('PsbtMultisigConfirmButton'));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('CreateChannel', { psbt: activePsbt }));
+    expect(finalized).toEqual([0, 1, 2]);
+  });
+
   it('reports a failure to extract the transaction on confirmation', async () => {
     wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2);
     activePsbt.extractTransaction.mockImplementation(() => {
@@ -390,5 +428,18 @@ describe('PsbtMultisig user-visible branches', () => {
 
     expect(screen.getByText(loc.multisig.not_part_of_multisig)).toBeTruthy();
     expect(screen.queryByTestId('PsbtMultisigSignButton')).toBeNull();
+  });
+
+  it('explains when an input does not belong to the vault', () => {
+    wallet.canSignThisPsbt.mockReturnValue(false);
+    wallet.ownsAllPsbtInputs.mockReturnValue(false);
+    wallet.calculateHowManySignaturesWeHaveFromPsbt.mockReturnValue(2); // also when it has all signatures
+    activePsbt.clone = () => makePsbt(); // and a copy of it can be extracted
+    const screen = renderPsbt();
+
+    expect(screen.getByText(loc.multisig.psbt_input_not_in_vault)).toBeTruthy();
+    expect(screen.queryByText(loc.multisig.not_part_of_multisig)).toBeNull();
+    expect(screen.queryByTestId('PsbtMultisigSignButton')).toBeNull();
+    expect(screen.queryByTestId('PsbtMultisigConfirmButton')).toBeNull();
   });
 });

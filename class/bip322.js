@@ -71,6 +71,7 @@ function buildToSignPsbt({ message, addressScriptPubKey, witnessScript, bip32Der
     index: 0,
     sequence: 0,
     witnessUtxo: { script: addressScriptPubKey, value: 0 },
+    nonWitnessUtxo: toSpend.toBuffer(), // cosignPsbt() checks the spent output against it
     witnessScript,
     bip32Derivation,
   });

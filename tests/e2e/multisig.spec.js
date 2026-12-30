@@ -12,11 +12,15 @@ const DESTINATION = 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl';
 /** A PSBT spending the vault's first receive output (a made-up UTXO; nothing is broadcast), signed by `signer`. */
 function psbtSignedBy(keys, signer) {
   const vault = expectedVault(keys);
+  const prevTx = new bitcoin.Transaction();
+  prevTx.addInput(Buffer.alloc(32, 0xab), 0);
+  prevTx.addOutput(vault.output, 100_000);
   const psbt = new bitcoin.Psbt({ network: bitcoin.networks.bitcoin });
   psbt.addInput({
-    hash: 'ab'.repeat(32),
+    hash: prevTx.getId(),
     index: 0,
     witnessUtxo: { script: vault.output, value: 100_000 },
+    nonWitnessUtxo: prevTx.toBuffer(),
     witnessScript: vault.redeem.output,
     bip32Derivation: keys.map(key => ({
       masterFingerprint: key.fingerprint,

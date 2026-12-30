@@ -10,7 +10,6 @@ const BlueElectrum = require('../../blue_modules/BlueElectrum');
 const bip32 = BIP32Factory(ecc);
 const bitcoin = require('bitcoinjs-lib');
 const createHash = require('create-hash');
-const reverse = require('buffer-reverse');
 const mn = require('electrum-mnemonic');
 const { buildToSignPsbt, extractSimpleSignature, verifyBip322Signature, BIP322_INCOMPLETE_PSBT } = require('../bip322');
 
@@ -274,7 +273,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
     return address;
   }
 
-  _getAddressFromNode(nodeIndex, index) {
+  _getPubkeysFromNode(nodeIndex, index) {
     const pubkeys = [];
     for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
       this._nodes = this._nodes || [];
@@ -292,6 +291,12 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
       pubkeys.push(_node.derive(index).publicKey);
     }
+
+    return pubkeys;
+  }
+
+  _getAddressFromNode(nodeIndex, index) {
+    const pubkeys = this._getPubkeysFromNode(nodeIndex, index);
 
     if (this.isWrappedSegwit()) {
       const { address } = bitcoin.payments.p2sh({
@@ -1157,30 +1162,9 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
   calculateFeeFromPsbt(psbt) {
     let goesIn = 0;
-    const cacheUtxoAmounts = {};
-    for (const inp of psbt.data.inputs) {
-      if (inp.witnessUtxo && inp.witnessUtxo.value) {
-        // segwit input
-        goesIn += inp.witnessUtxo.value;
-      } else if (inp.nonWitnessUtxo) {
-        // non-segwit input
-        // lets parse this transaction and cache how much each input was worth
-        const inputTx = bitcoin.Transaction.fromHex(inp.nonWitnessUtxo);
-        let index = 0;
-        for (const out of inputTx.outs) {
-          cacheUtxoAmounts[inputTx.getId() + ':' + index] = out.value;
-          index++;
-        }
-      }
-    }
-
-    if (goesIn === 0) {
-      // means we failed to get amounts that go in previously, so lets use utxo amounts cache we've build
-      // from non-segwit inputs
-      for (const inp of psbt.txInputs) {
-        const cacheKey = reverse(inp.hash).toString('hex') + ':' + inp.index;
-        if (cacheUtxoAmounts[cacheKey]) goesIn += cacheUtxoAmounts[cacheKey];
-      }
+    for (const [inputIndex, inp] of psbt.data.inputs.entries()) {
+      const utxo = MultisigHDWallet._getPsbtInputUtxo(psbt, inputIndex) || inp.witnessUtxo;
+      if (utxo) goesIn += utxo.value;
     }
 
     let goesOut = 0;
@@ -1192,24 +1176,123 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   calculateHowManySignaturesWeHaveFromPsbt(psbt) {
-    let sigsHave = 0;
-    for (const inp of psbt.data.inputs) {
-      sigsHave = Math.max(sigsHave, inp.partialSig?.length || 0);
-      if (inp.finalScriptSig || inp.finalScriptWitness) sigsHave = this.getM(); // hacky, but it means we have enough
-      // He who knows that enough is enough will always have enough. Lao Tzu
+    if (psbt.inputCount === 0) return 0;
+
+    // every input needs its own signatures, so the one with the fewest counts
+    return Math.min(
+      ...psbt.data.inputs.map(inp => {
+        if (inp.finalScriptSig || inp.finalScriptWitness) return this.getM(); // hacky, but it means we have enough
+        // He who knows that enough is enough will always have enough. Lao Tzu
+        return inp.partialSig?.length || 0;
+      }),
+    );
+  }
+
+  /**
+   * Scripts of the address at the given position, for the same format as _getAddressFromNode()
+   *
+   * @returns {{ output: Buffer, redeemScript?: Buffer, witnessScript?: Buffer }}
+   */
+  _getScriptsFromNode(nodeIndex, index) {
+    const p2ms = bitcoin.payments.p2ms({ m: this._m, pubkeys: MultisigHDWallet.sortBuffers(this._getPubkeysFromNode(nodeIndex, index)) });
+
+    if (this.isWrappedSegwit()) {
+      const p2wsh = bitcoin.payments.p2wsh({ redeem: p2ms });
+      return { output: bitcoin.payments.p2sh({ redeem: p2wsh }).output, redeemScript: p2wsh.output, witnessScript: p2ms.output };
+    } else if (this.isNativeSegwit()) {
+      return { output: bitcoin.payments.p2wsh({ redeem: p2ms }).output, witnessScript: p2ms.output };
+    } else if (this.isLegacy()) {
+      return { output: bitcoin.payments.p2sh({ redeem: p2ms }).output, redeemScript: p2ms.output };
     }
 
-    return sigsHave;
+    throw new Error('Dont know how to make scripts');
+  }
+
+  /**
+   * Output that a PSBT input spends, or false if the data on it is missing or contradictory. Only the previous
+   * transaction is tied to the input, by its txid; witnessUtxo alone could describe any other output.
+   *
+   * @returns {{ script: Buffer, value: number }|false}
+   */
+  static _getPsbtInputUtxo(psbt, inputIndex) {
+    const { witnessUtxo, nonWitnessUtxo } = psbt.data.inputs[inputIndex];
+    if (!nonWitnessUtxo) return false;
+
+    let prevTx;
+    try {
+      prevTx = bitcoin.Transaction.fromBuffer(nonWitnessUtxo);
+    } catch (_) {
+      return false;
+    }
+
+    const { hash, index } = psbt.txInputs[inputIndex];
+    const utxo = prevTx.outs[index];
+    if (!utxo || !prevTx.getHash().equals(hash)) return false;
+    if (witnessUtxo && (witnessUtxo.value !== utxo.value || !witnessUtxo.script.equals(utxo.script))) return false;
+    return utxo;
+  }
+
+  /**
+   * Whether a PSBT input spends an output of this vault. What decides is the script being spent: it has to be the one
+   * the vault derives itself. The ending of the derivation paths only hints at which position to derive, so the position
+   * may be one this device has not seen yet, and fingerprints, path prefixes and pubkeys do not matter.
+   *
+   * @returns {boolean}
+   */
+  _ownsPsbtInput(psbt, inputIndex) {
+    const utxo = MultisigHDWallet._getPsbtInputUtxo(psbt, inputIndex);
+    if (!utxo) return false;
+
+    const input = psbt.data.inputs[inputIndex];
+    if (input.finalScriptSig || input.finalScriptWitness) {
+      // finalizing removes derivations and scripts, and nothing is left to sign: the address has to be a known one
+      try {
+        return this.weOwnAddress(bitcoin.address.fromOutputScript(utxo.script));
+      } catch (_) {
+        return false;
+      }
+    }
+
+    const isSame = (a, b) => (a && b ? a.equals(b) : !a && !b);
+    const checked = new Set();
+    for (const { path } of input.bip32Derivation || []) {
+      const [nodeIndex, index] = path.split('/').slice(-2).map(Number);
+      if (nodeIndex !== 0 && nodeIndex !== 1) continue;
+      if (!Number.isInteger(index) || index < 0 || index > 0x7fffffff) continue;
+      if (checked.has(`${nodeIndex}/${index}`)) continue;
+      checked.add(`${nodeIndex}/${index}`);
+
+      const { output, redeemScript, witnessScript } = this._getScriptsFromNode(nodeIndex, index);
+      if (!output.equals(utxo.script)) continue;
+      return isSame(input.redeemScript, redeemScript) && isSame(input.witnessScript, witnessScript);
+    }
+
+    return false;
+  }
+
+  /**
+   * @param psbt {Psbt}
+   * @returns {boolean} TRUE if the data in the PSBT proves for every input that it spends an output of this vault
+   */
+  ownsAllPsbtInputs(psbt) {
+    return psbt.inputCount > 0 && psbt.data.inputs.every((_, inputIndex) => this._ownsPsbtInput(psbt, inputIndex));
   }
 
   /**
    * Tries to signs passed psbt object (by reference). If there are enough signatures - tries to finalize psbt
    * and returns Transaction (ready to extract hex)
+   * Throws an Error with `code = 'PSBT_INPUT_NOT_IN_VAULT'` and signs nothing if an input does not belong to this vault
    *
    * @param psbt {Psbt}
    * @returns {{ tx: Transaction }}
    */
   cosignPsbt(psbt) {
+    if (!this.ownsAllPsbtInputs(psbt)) {
+      const error = new Error('Not signed: every input of the transaction has to belong to this vault');
+      error.code = 'PSBT_INPUT_NOT_IN_VAULT';
+      throw error;
+    }
+
     for (let cc = 0; cc < psbt.inputCount; cc++) {
       for (const [cosignerIndex, cosigner] of this._cosigners.entries()) {
         if (MultisigHDWallet.isXpubString(cosigner)) continue;
@@ -1264,7 +1347,10 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
 
     let tx = false;
     if (this.calculateHowManySignaturesWeHaveFromPsbt(psbt) >= this.getM()) {
-      tx = psbt.finalizeAllInputs().extractTransaction();
+      psbt.data.inputs.forEach((input, inputIndex) => {
+        if (!input.finalScriptSig && !input.finalScriptWitness) psbt.finalizeInput(inputIndex);
+      });
+      tx = psbt.extractTransaction();
     }
 
     return { tx };
@@ -1395,31 +1481,7 @@ export class MultisigHDWallet extends AbstractHDElectrumWallet {
   }
 
   canSignThisPsbt(psbt) {
-    if (this.howManySignaturesCanWeMake() === 0) return false;
-
-    const [cosigner] = this._cosigners.filter(cosigner => !MultisigHDWallet.isXpubString(cosigner));
-    if (!cosigner) return false;
-
-    const xpub = this._getXpubFromCosigner(cosigner);
-    const masterNode = bip32.fromBase58(xpub);
-
-    for (const input of psbt.data.inputs) {
-      if (!input.bip32Derivation) continue;
-
-      for (const derivation of input.bip32Derivation) {
-        try {
-          const relativePath = derivation.path.split('/').slice(-2).join('/');
-          const child = masterNode.derivePath(relativePath);
-
-          if (psbt.inputHasPubkey(0, child.publicKey)) {
-            return true;
-          }
-        } catch (e) {
-          continue;
-        }
-      }
-    }
-
-    return false;
+    // we hold a key, and every input belongs to this vault
+    return this.howManySignaturesCanWeMake() > 0 && this.ownsAllPsbtInputs(psbt);
   }
 }
